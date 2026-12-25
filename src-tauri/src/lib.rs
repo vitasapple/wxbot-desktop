@@ -536,7 +536,8 @@ async fn logout(app: AppHandle) -> Result<(), String> {
 
 #[tauri::command]
 fn get_rules(state: State<AppState>) -> Vec<Rule> {
-    state.rules.lock().unwrap().clone()
+    let rules: Vec<Rule> = state.rules.lock().unwrap().clone();
+    rules
 }
 
 #[tauri::command]
@@ -616,12 +617,14 @@ fn stop_bot(app: AppHandle) -> BotStatus {
 #[tauri::command]
 fn bot_status(app: AppHandle) -> BotStatus {
     let state = app.state::<AppState>();
-    state.bot.lock().unwrap().to_status()
+    let status = state.bot.lock().unwrap().to_status();
+    status
 }
 
 #[tauri::command]
 fn get_logs(state: State<AppState>) -> Vec<LogItem> {
-    state.logs.lock().unwrap().iter().cloned().collect()
+    let logs: Vec<LogItem> = state.logs.lock().unwrap().iter().cloned().collect();
+    logs
 }
 
 // ---------------------------------------------------------------------------
