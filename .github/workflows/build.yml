@@ -5,6 +5,9 @@ on:
     branches: [main]
   workflow_dispatch:
 
+permissions:
+  contents: write
+
 jobs:
   build-windows:
     runs-on: windows-latest
@@ -44,3 +47,20 @@ jobs:
             src-tauri/target/release/bundle/nsis/*.exe
             src-tauri/target/release/wxbot.exe
           if-no-files-found: error
+
+      - name: Attach files to GitHub Release
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: v0.1.0
+          name: wxbot v0.1.0（Windows 桌面客户端首版）
+          body: |
+            Tauri v2 + Rust 桌面客户端（仅 Windows）：
+            - 扫码登录：展示登录二维码，手机确认后点「确认登录」
+            - 关键词 → 固定回复 规则列表（包含 / 完全相等 / 正则，可启停、删除）
+            - 机器人开关与运行日志
+            - 内置 agent-wechat wx.exe 后台服务（sidecar）
+
+            下载 `wxbot_0.1.0_x64-setup.exe` 安装即可；`wxbot.exe` 为免安装主程序。
+          files: |
+            src-tauri/target/release/bundle/nsis/wxbot_0.1.0_x64-setup.exe
+            src-tauri/target/release/wxbot.exe
