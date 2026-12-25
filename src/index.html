@@ -1,0 +1,109 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>wxbot · 微信群关键词回复</title>
+  <link rel="stylesheet" href="style.css" />
+</head>
+<body>
+  <header class="topbar">
+    <div class="brand">
+      <div class="logo">w</div>
+      <div>
+        <h1>wxbot</h1>
+        <p>微信群关键词自动回复</p>
+      </div>
+    </div>
+    <div class="status-pills">
+      <span class="pill off" id="pill-daemon"><i></i>daemon 检测中…</span>
+      <span class="pill off" id="pill-login"><i></i>未登录</span>
+      <span class="pill off" id="pill-bot"><i></i>机器人未运行</span>
+    </div>
+  </header>
+
+  <main>
+    <!-- ① 登录 -->
+    <section class="card" id="card-login">
+      <div class="card-head">
+        <h2><span class="step">1</span>微信扫码登录</h2>
+        <span class="muted" id="login-account"></span>
+      </div>
+
+      <div id="login-idle" class="login-body">
+        <p class="muted">用一个微信号扫码登录为机器人（建议用小号）。登录后，该微信号所在群里的新消息会按下面的规则自动回复。</p>
+        <button class="btn primary" id="btn-start-login">获取登录二维码</button>
+      </div>
+
+      <div id="login-qr" class="login-body hidden">
+        <div class="qr-box">
+          <img id="qr-img" alt="登录二维码" width="220" height="220" />
+        </div>
+        <div class="qr-side">
+          <p class="qr-tip">① 打开手机微信「扫一扫」，扫描左侧二维码</p>
+          <p class="qr-tip">② 手机上把「登录」滑到最右并点击确认</p>
+          <p class="qr-tip">③ 点下面的「确认登录」按钮完成登录</p>
+          <div class="row">
+            <button class="btn primary" id="btn-confirm-login">确认登录</button>
+            <button class="btn" id="btn-refresh-qr">刷新二维码</button>
+          </div>
+          <p class="hint" id="login-hint"></p>
+        </div>
+      </div>
+
+      <div id="login-ok" class="login-body hidden">
+        <div class="ok-badge">✓ 已登录</div>
+        <p class="muted" id="login-ok-text"></p>
+        <button class="btn ghost" id="btn-logout">退出登录</button>
+      </div>
+    </section>
+
+    <!-- ② 规则列表 -->
+    <section class="card" id="card-rules">
+      <div class="card-head">
+        <h2><span class="step">2</span>关键词回复规则</h2>
+        <span class="muted" id="rules-count"></span>
+      </div>
+
+      <form id="rule-form" class="rule-form">
+        <div class="field grow">
+          <label for="input-keywords">关键词（多个用逗号分隔）</label>
+          <input id="input-keywords" type="text" placeholder="例如：天气" autocomplete="off" />
+        </div>
+        <div class="field small">
+          <label for="input-match">匹配方式</label>
+          <select id="input-match">
+            <option value="contains">包含关键词</option>
+            <option value="exact">完全相等</option>
+            <option value="regex">正则表达式</option>
+          </select>
+        </div>
+        <div class="field grow">
+          <label for="input-reply">回复内容</label>
+          <input id="input-reply" type="text" placeholder="例如：123" autocomplete="off" />
+        </div>
+        <button class="btn primary" type="submit" id="btn-add-rule">添加规则</button>
+      </form>
+      <p class="form-error" id="rule-error"></p>
+
+      <div id="rules-empty" class="empty hidden">还没有规则。加一条试试：关键词「天气」→ 回复「123」。</div>
+      <ul id="rule-list" class="rule-list"></ul>
+    </section>
+
+    <!-- ③ 机器人 -->
+    <section class="card" id="card-bot">
+      <div class="card-head">
+        <h2><span class="step">3</span>机器人</h2>
+        <div class="row">
+          <button class="btn primary" id="btn-bot-start">启动机器人</button>
+          <button class="btn" id="btn-bot-stop">停止</button>
+        </div>
+      </div>
+      <p class="muted" id="bot-summary">先在上方完成微信登录，再点击「启动机器人」。</p>
+      <div class="logs" id="log-box"></div>
+    </section>
+  </main>
+
+  <script src="app.js"></script>
+</body>
+</html>

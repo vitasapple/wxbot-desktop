@@ -1,0 +1,659 @@
+//! wxbot 桌面客户端后端（Tauri v2）。
+//! 负责：拉起/探测本地 agent-wechat daemon、扫码登录流程、规则持久化、机器人开关与日志。
+
+mod bot;
+mod daemon;
+mod rules;
+
+use std::collections::{HashMap, VecDeque};
+use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Mutex};
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
+
+use base64::Engine as _;
+use serde::Serialize;
+use serde_json::{json, Value};
+use tauri::{AppHandle, Manager, State};
+
+use crate::daemon::{AccountInfo, Daemon};
+use crate::rules::{load_rules as load_rules_file, save_rules as write_rules_file, Rule};
+
+#[derive(Clone)]
+pub struct LoginSession {
+    pub account_id: String,
+    pub op_id: String,
+}
+
+#[derive(Serialize, Clone)]
+#[serde(rename_all = "camelCase")]
+pub struct LogItem {
+    pub time: String,
+    pub text: String,
+}
+
+#[derive(Default)]
+pub struct BotControl {
+    pub running: bool,
+    pub stop: Option<Arc<AtomicBool>>,
+    pub handled: u64,
+    pub account_id: String,
+    pub last_error: String,
+}
+
+#[derive(Serialize, Clone, Default)]
+#[serde(rename_all = "camelCase")]
+pub struct BotStatus {
+    pub running: bool,
+    pub handled: u64,
+    pub account_id: String,
+    pub last_error: String,
+}
+
+impl BotControl {
+    fn to_status(&self) -> BotStatus {
+        BotStatus {
+            running: self.running,
+            handled: self.handled,
+            account_id: self.account_id.clone(),
+            last_error: self.last_error.clone(),
+        }
+    }
+}
+
+pub struct AppState {
+    pub daemon: Daemon,
+    pub rules: Mutex<Vec<Rule>>,
+    pub rules_path: PathBuf,
+    pub login: Mutex<Option<LoginSession>>,
+    pub bot: Mutex<BotControl>,
+    pub logs: Mutex<VecDeque<LogItem>>,
+    pub last_reply: Mutex<HashMap<String, Instant>>,
+    pub boot_guard: tokio::sync::Mutex<()>,
+}
+
+impl AppState {
+    fn new(app: &AppHandle) -> Self {
+        let dir = app.path().app_data_dir().unwrap_or_else(|_| PathBuf::from("."));
+        let _ = std::fs::create_dir_all(&dir);
+        let rules_path = dir.join("rules.json");
+        let rules = if rules_path.exists() {
+            load_rules_file(&rules_path)
+        } else {
+            // 首次启动放一条示例规则，装好就能测：群里发「天气」→ 回复「123」
+            let seed = vec![Rule {
+                id: "demo-weather".to_string(),
+                enabled: true,
+                match_mode: "contains".to_string(),
+                keywords: vec!["天气".to_string()],
+                reply: "123".to_string(),
+            }];
+            let _ = write_rules_file(&rules_path, &seed);
+            seed
+        };
+        Self {
+            daemon: Daemon::new(),
+            rules: Mutex::new(rules),
+            rules_path,
+            login: Mutex::new(None),
+            bot: Mutex::new(BotControl::default()),
+            logs: Mutex::new(VecDeque::new()),
+            last_reply: Mutex::new(HashMap::new()),
+            boot_guard: tokio::sync::Mutex::new(()),
+        }
+    }
+
+    pub fn push_log(&self, text: impl Into<String>) {
+        let mut logs = self.logs.lock().unwrap();
+        logs.push_back(LogItem {
+            time: now_hms(),
+            text: text.into(),
+        });
+        while logs.len() > 300 {
+            logs.pop_front();
+        }
+    }
+}
+
+fn unix_millis() -> u128 {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|d| d.as_millis())
+        .unwrap_or(0)
+}
+
+/// 固定按北京时间（UTC+8）显示 HH:MM:SS。
+fn now_hms() -> String {
+    let secs = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|d| d.as_secs())
+        .unwrap_or(0);
+    let local = (secs + 8 * 3600) % 86400;
+    format!("{:02}:{:02}:{:02}", local / 3600, (local % 3600) / 60, local % 60)
+}
+
+// ---------------------------------------------------------------------------
+// daemon 进程管理
+// ---------------------------------------------------------------------------
+
+/// 找到 wx.exe：打包后位于主程序同目录；开发模式在 src-tauri/binaries 下；最后兜底查 PATH。
+fn locate_wx_exe() -> Option<PathBuf> {
+    let triple = "x86_64-pc-windows-msvc";
+    let sidecar_name = format!("wx-{triple}.exe");
+    if let Ok(exe) = std::env::current_exe() {
+        if let Some(dir) = exe.parent() {
+            let candidate = dir.join("wx.exe");
+            if candidate.exists() {
+                return Some(candidate);
+            }
+            let candidate = dir.join("binaries").join(&sidecar_name);
+            if candidate.exists() {
+                return Some(candidate);
+            }
+        }
+    }
+    let dev = Path::new(env!("CARGO_MANIFEST_DIR")).join("binaries").join(&sidecar_name);
+    if dev.exists() {
+        return Some(dev);
+    }
+    if let Ok(paths) = std::env::var("PATH") {
+        for dir in std::env::split_paths(&paths) {
+            let candidate = dir.join("wx.exe");
+            if candidate.exists() {
+                return Some(candidate);
+            }
+        }
+    }
+    None
+}
+
+/// 后台启动 `wx.exe serve`（不弹黑框、不随客户端退出而结束）。
+fn spawn_daemon() -> Result<(), String> {
+    let exe = locate_wx_exe().ok_or_else(|| "找不到内置的 wx.exe（agent-wechat daemon）".to_string())?;
+    let mut cmd = std::process::Command::new(&exe);
+    cmd.arg("serve");
+    if let Some(dir) = exe.parent() {
+        let _ = cmd.current_dir(dir);
+    }
+    cmd.stdin(std::process::Stdio::null())
+        .stdout(std::process::Stdio::null())
+        .stderr(std::process::Stdio::null());
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        // DETACHED_PROCESS(0x8) | CREATE_NO_WINDOW(0x08000000)
+        cmd.creation_flags(0x8 | 0x0800_0000);
+    }
+    cmd.spawn()
+        .map(|_| ())
+        .map_err(|e| format!("启动 wx.exe 失败：{e}"))
+}
+
+/// 确保 daemon 在线：先探活，不在线就拉起并等它 /health 通过。
+async fn ensure_daemon(app: &AppHandle) -> Result<(), String> {
+    let state = app.state::<AppState>();
+    if state.daemon.health().await {
+        return Ok(());
+    }
+    let _guard = state.boot_guard.lock().await;
+    if state.daemon.health().await {
+        return Ok(());
+    }
+    spawn_daemon()?;
+    for _ in 0..60 {
+        tokio::time::sleep(Duration::from_millis(300)).await;
+        if state.daemon.health().await {
+            return Ok(());
+        }
+    }
+    Err("wx 后台服务启动超时，请稍后重试".to_string())
+}
+
+// ---------------------------------------------------------------------------
+// 总览
+// ---------------------------------------------------------------------------
+
+#[derive(Serialize, Default)]
+#[serde(rename_all = "camelCase")]
+pub struct Overview {
+    pub daemon_running: bool,
+    pub authenticated: bool,
+    pub account_id: String,
+    pub account_alias: String,
+    pub own_username: String,
+    pub bot_running: bool,
+    pub bot_handled: u64,
+    pub rule_count: usize,
+    pub message: String,
+}
+
+#[tauri::command]
+async fn get_overview(app: AppHandle) -> Result<Overview, String> {
+    let state = app.state::<AppState>();
+    let mut ov = Overview::default();
+    {
+        ov.rule_count = state.rules.lock().unwrap().len();
+        let bot = state.bot.lock().unwrap();
+        ov.bot_running = bot.running;
+        ov.bot_handled = bot.handled;
+    }
+    if let Err(e) = ensure_daemon(&app).await {
+        ov.message = e;
+        return Ok(ov);
+    }
+    ov.daemon_running = true;
+    match state.daemon.list_accounts().await {
+        Ok(accounts) => {
+            if let Some(a) = accounts.iter().find(|a| a.authenticated).or_else(|| accounts.first()) {
+                ov.account_id = a.id.clone();
+                ov.account_alias = a.alias.clone().unwrap_or_default();
+                ov.own_username = a.own_username.clone().unwrap_or_default();
+                ov.authenticated = a.authenticated;
+            }
+        }
+        Err(e) => {
+            ov.message = e;
+        }
+    }
+    Ok(ov)
+}
+
+// ---------------------------------------------------------------------------
+// 扫码登录
+// ---------------------------------------------------------------------------
+
+#[derive(Serialize, Clone, Default)]
+#[serde(rename_all = "camelCase")]
+pub struct LoginView {
+    pub authenticated: bool,
+    pub state: String,
+    pub qr_generation: i64,
+    pub qr_data_url: Option<String>,
+    pub message: String,
+}
+
+async fn get_op(daemon: &Daemon, account: &str, op: &str) -> Result<Value, String> {
+    daemon
+        .get_json(&format!(
+            "/v1/accounts/{}/account-operations/{}",
+            daemon::enc(account),
+            daemon::enc(op)
+        ))
+        .await
+}
+
+async fn is_account_authenticated(daemon: &Daemon, account: &str) -> bool {
+    match daemon.list_accounts().await {
+        Ok(list) => list
+            .iter()
+            .find(|a| a.id == account)
+            .map(|a| a.authenticated)
+            .unwrap_or(false),
+        Err(_) => false,
+    }
+}
+
+async fn find_or_create_account(daemon: &Daemon) -> Result<AccountInfo, String> {
+    let accounts = daemon.list_accounts().await?;
+    if let Some(a) = accounts.first() {
+        return Ok(a.clone());
+    }
+    let created = daemon.post_json("/v1/accounts", &json!({ "alias": "me" }), None).await?;
+    let id = created.get("id").and_then(|v| v.as_str()).unwrap_or("").to_string();
+    let accounts = daemon.list_accounts().await?;
+    if let Some(a) = accounts.iter().find(|a| a.id == id) {
+        return Ok(a.clone());
+    }
+    accounts.into_iter().next().ok_or_else(|| "创建账号失败".to_string())
+}
+
+async fn qr_data_url(daemon: &Daemon, account: &str, op: &str) -> Result<String, String> {
+    let path = format!(
+        "/v1/accounts/{}/account-operations/{}/qr",
+        daemon::enc(account),
+        daemon::enc(op)
+    );
+    let (_content_type, bytes) = daemon.get_bytes(&path).await?;
+    Ok(format!(
+        "data:image/png;base64,{}",
+        base64::engine::general_purpose::STANDARD.encode(&bytes)
+    ))
+}
+
+/// 查询当前登录操作的进度（不下载二维码图片，前端发现代次变化再调用 fetch_qr）。
+async fn poll_login_inner(state: &AppState) -> Result<LoginView, String> {
+    let session = state.login.lock().unwrap().clone();
+    let Some(session) = session else {
+        return Ok(LoginView {
+            state: "idle".to_string(),
+            message: "尚未开始登录".to_string(),
+            ..Default::default()
+        });
+    };
+    let op = get_op(&state.daemon, &session.account_id, &session.op_id).await?;
+    let op_state = op.get("state").and_then(|v| v.as_str()).unwrap_or("unknown").to_string();
+    let qr_generation = op.pointer("/result/qrGeneration").and_then(|v| v.as_i64()).unwrap_or(0);
+
+    if op_state == "succeeded" || op_state == "awaiting_approval" || op_state == "awaiting_scan" {
+        let mut ok = is_account_authenticated(&state.daemon, &session.account_id).await;
+        if !ok && op_state == "succeeded" {
+            // 操作成功到账号状态刷新之间可能有短暂延迟，最多等 2 秒
+            for _ in 0..6 {
+                tokio::time::sleep(Duration::from_millis(300)).await;
+                ok = is_account_authenticated(&state.daemon, &session.account_id).await;
+                if ok {
+                    break;
+                }
+            }
+        }
+        if ok {
+            *state.login.lock().unwrap() = None;
+            return Ok(LoginView {
+                authenticated: true,
+                state: "authenticated".to_string(),
+                message: "登录成功".to_string(),
+                ..Default::default()
+            });
+        }
+    }
+
+    let message = match op_state.as_str() {
+        "failed" => {
+            let detail = op
+                .pointer("/result/message")
+                .and_then(|v| v.as_str())
+                .unwrap_or("");
+            if detail.is_empty() {
+                "登录失败，请重新获取二维码".to_string()
+            } else {
+                format!("登录失败：{detail}")
+            }
+        }
+        "expired" => "二维码已过期，请重新获取".to_string(),
+        "cancelled" => "登录已取消，请重新获取二维码".to_string(),
+        _ => String::new(),
+    };
+    if matches!(op_state.as_str(), "failed" | "expired" | "cancelled") {
+        *state.login.lock().unwrap() = None;
+    }
+    Ok(LoginView {
+        authenticated: false,
+        state: op_state,
+        qr_generation,
+        qr_data_url: None,
+        message,
+    })
+}
+
+#[tauri::command]
+async fn start_login(app: AppHandle) -> Result<LoginView, String> {
+    let state = app.state::<AppState>();
+    ensure_daemon(&app).await?;
+    let daemon = state.daemon.clone();
+    let account = find_or_create_account(&daemon).await?;
+    if account.authenticated {
+        *state.login.lock().unwrap() = None;
+        return Ok(LoginView {
+            authenticated: true,
+            state: "authenticated".to_string(),
+            message: "已登录".to_string(),
+            ..Default::default()
+        });
+    }
+
+    // 之前已经发起过、还在等待扫码的操作：直接复用并重新取二维码
+    let existing = state.login.lock().unwrap().clone();
+    if let Some(session) = existing {
+        if session.account_id == account.id {
+            if let Ok(mut view) = poll_login_inner(&state).await {
+                if view.authenticated {
+                    return Ok(view);
+                }
+                if matches!(
+                    view.state.as_str(),
+                    "awaiting_scan" | "awaiting_approval" | "starting" | "running" | "queued"
+                ) {
+                    if let Ok(url) = qr_data_url(&daemon, &session.account_id, &session.op_id).await {
+                        view.qr_data_url = Some(url);
+                    }
+                    return Ok(view);
+                }
+            }
+        }
+    }
+
+    let idem = format!("wxbot-ui-login-{}", unix_millis());
+    let body = json!({
+        "strategy": "qr",
+        "forceQr": true,
+        "timeoutSeconds": 600,
+        "qrRefresh": { "mode": "auto", "maxRefreshes": 3 }
+    });
+    let op = daemon
+        .post_json(
+            &format!("/v1/accounts/{}/auth/login", daemon::enc(&account.id)),
+            &body,
+            Some(idem.as_str()),
+        )
+        .await?;
+    let op_id = op
+        .get("id")
+        .and_then(|v| v.as_str())
+        .ok_or_else(|| "daemon 未返回登录操作 ID".to_string())?
+        .to_string();
+    *state.login.lock().unwrap() = Some(LoginSession {
+        account_id: account.id.clone(),
+        op_id: op_id.clone(),
+    });
+
+    // 等二维码生成出来（最多约 15 秒）
+    for _ in 0..50 {
+        tokio::time::sleep(Duration::from_millis(300)).await;
+        let Ok(mut view) = poll_login_inner(&state).await else {
+            continue;
+        };
+        if view.authenticated {
+            return Ok(view);
+        }
+        if matches!(view.state.as_str(), "failed" | "expired" | "cancelled") {
+            return Ok(view);
+        }
+        if view.qr_generation > 0 {
+            if let Ok(url) = qr_data_url(&daemon, &account.id, &op_id).await {
+                view.qr_data_url = Some(url);
+                return Ok(view);
+            }
+        }
+    }
+    Ok(LoginView {
+        authenticated: false,
+        state: "starting".to_string(),
+        qr_generation: 0,
+        qr_data_url: None,
+        message: "二维码还在生成，请稍后点「刷新二维码」".to_string(),
+    })
+}
+
+#[tauri::command]
+async fn poll_login(app: AppHandle) -> Result<LoginView, String> {
+    let state = app.state::<AppState>();
+    poll_login_inner(&state).await
+}
+
+#[tauri::command]
+async fn fetch_qr(app: AppHandle) -> Result<String, String> {
+    let state = app.state::<AppState>();
+    let session = state
+        .login
+        .lock()
+        .unwrap()
+        .clone()
+        .ok_or_else(|| "请先点击「获取登录二维码」".to_string())?;
+    let daemon = state.daemon.clone();
+    qr_data_url(&daemon, &session.account_id, &session.op_id).await
+}
+
+/// 界面上的「确认登录」按钮：
+/// 手机微信确认后点它完成收尾；如果手机还没确认，返回当前进行到哪一步的提示。
+#[tauri::command]
+async fn confirm_login(app: AppHandle) -> Result<LoginView, String> {
+    let state = app.state::<AppState>();
+    let mut view = poll_login_inner(&state).await?;
+    if !view.authenticated && view.message.is_empty() {
+        view.message = match view.state.as_str() {
+            "awaiting_approval" => "还差一步：请在手机微信上点击「确认登录」".to_string(),
+            "awaiting_scan" => "请先用手机微信扫描左侧二维码".to_string(),
+            "starting" | "running" | "queued" => "二维码还在生成，请稍候…".to_string(),
+            "idle" => "请先点击「获取登录二维码」".to_string(),
+            _ => "登录尚未完成，请稍候…".to_string(),
+        };
+    }
+    Ok(view)
+}
+
+#[tauri::command]
+async fn logout(app: AppHandle) -> Result<(), String> {
+    let state = app.state::<AppState>();
+    let daemon = state.daemon.clone();
+    let accounts = daemon.list_accounts().await?;
+    if let Some(a) = accounts.first() {
+        let idem = format!("wxbot-logout-{}", unix_millis());
+        daemon
+            .post_json(
+                &format!("/v1/accounts/{}/logout", daemon::enc(&a.id)),
+                &json!({}),
+                Some(idem.as_str()),
+            )
+            .await?;
+    }
+    *state.login.lock().unwrap() = None;
+    Ok(())
+}
+
+// ---------------------------------------------------------------------------
+// 规则（关键词 → 固定回复）
+// ---------------------------------------------------------------------------
+
+#[tauri::command]
+fn get_rules(state: State<AppState>) -> Vec<Rule> {
+    state.rules.lock().unwrap().clone()
+}
+
+#[tauri::command]
+fn save_rules(app: AppHandle, rules: Vec<Rule>) -> Result<Vec<Rule>, String> {
+    let state = app.state::<AppState>();
+    let mut cleaned: Vec<Rule> = Vec::with_capacity(rules.len());
+    for (index, rule) in rules.into_iter().enumerate() {
+        cleaned.push(rule.normalized(index)?);
+    }
+    write_rules_file(&state.rules_path, &cleaned)?;
+    *state.rules.lock().unwrap() = cleaned.clone();
+    Ok(cleaned)
+}
+
+// ---------------------------------------------------------------------------
+// 机器人开关与日志
+// ---------------------------------------------------------------------------
+
+#[tauri::command]
+async fn start_bot(app: AppHandle) -> Result<BotStatus, String> {
+    let state = app.state::<AppState>();
+    {
+        let guard = state.bot.lock().unwrap();
+        if guard.running {
+            return Ok(guard.to_status());
+        }
+    }
+    ensure_daemon(&app).await?;
+    if state.rules.lock().unwrap().is_empty() {
+        return Err("还没有回复规则，请先添加一条（例如 关键词「天气」→ 回复「123」）".to_string());
+    }
+    let daemon = state.daemon.clone();
+    let accounts = daemon.list_accounts().await?;
+    let account = accounts
+        .into_iter()
+        .find(|a| a.authenticated)
+        .ok_or_else(|| "请先完成微信扫码登录".to_string())?;
+    let stop = Arc::new(AtomicBool::new(false));
+    {
+        let mut guard = state.bot.lock().unwrap();
+        if guard.running {
+            return Ok(guard.to_status());
+        }
+        guard.running = true;
+        guard.stop = Some(stop.clone());
+        guard.handled = 0;
+        guard.account_id = account.id.clone();
+        guard.last_error.clear();
+    }
+    state.push_log(format!("机器人已启动，正在监听账号 {} 的群消息…", account.id));
+    let app2 = app.clone();
+    let acc_id = account.id.clone();
+    tauri::async_runtime::spawn(async move {
+        bot::run(app2, daemon, acc_id, stop).await;
+    });
+    let guard = state.bot.lock().unwrap();
+    Ok(guard.to_status())
+}
+
+#[tauri::command]
+fn stop_bot(app: AppHandle) -> BotStatus {
+    let state = app.state::<AppState>();
+    let mut guard = state.bot.lock().unwrap();
+    if let Some(stop) = guard.stop.take() {
+        stop.store(true, Ordering::Relaxed);
+    }
+    let was_running = guard.running;
+    guard.running = false;
+    let status = guard.to_status();
+    drop(guard);
+    if was_running {
+        state.push_log("机器人已停止");
+    }
+    status
+}
+
+#[tauri::command]
+fn bot_status(app: AppHandle) -> BotStatus {
+    let state = app.state::<AppState>();
+    state.bot.lock().unwrap().to_status()
+}
+
+#[tauri::command]
+fn get_logs(state: State<AppState>) -> Vec<LogItem> {
+    state.logs.lock().unwrap().iter().cloned().collect()
+}
+
+// ---------------------------------------------------------------------------
+// 入口
+// ---------------------------------------------------------------------------
+
+pub fn run() {
+    tauri::Builder::default()
+        .setup(|app| {
+            let state = AppState::new(app.handle());
+            app.manage(state);
+            // 启动后顺手把 daemon 拉起来（失败也没关系，界面会提示）
+            let handle = app.handle().clone();
+            tauri::async_runtime::spawn(async move {
+                let _ = ensure_daemon(&handle).await;
+            });
+            Ok(())
+        })
+        .invoke_handler(tauri::generate_handler![
+            get_overview,
+            start_login,
+            poll_login,
+            fetch_qr,
+            confirm_login,
+            logout,
+            get_rules,
+            save_rules,
+            start_bot,
+            stop_bot,
+            bot_status,
+            get_logs
+        ])
+        .run(tauri::generate_context!())
+        .expect("error while running tauri application");
+}
