@@ -12,7 +12,8 @@ use tauri::{AppHandle, Emitter, Manager};
 
 use crate::daemon::{enc, Daemon};
 use crate::rules::{
-    is_http_url, reply_type_label, render_template, value_at_path, ApiConfig, RenderCtx, Rule,
+    is_http_url, reply_type_label, render_template, strip_leading_mentions, value_at_path, ApiConfig,
+    RenderCtx, Rule,
 };
 use crate::AppState;
 

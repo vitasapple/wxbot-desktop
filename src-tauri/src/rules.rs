@@ -544,9 +544,8 @@ mod tests {
         link.link.title = "标题".to_string();
         assert!(link.clone().normalized(0).is_err());
         link.link.url = " https://example.com/a ".to_string();
-        let ok = link.normalized(0).unwrap();
+        let ok = link.clone().normalized(0).unwrap();
         assert_eq!(ok.link.url, "https://example.com/a");
-        link.link.url = "https://example.com/a".to_string();
         link.link.title = "  ".to_string();
         assert!(link.normalized(0).is_err());
 

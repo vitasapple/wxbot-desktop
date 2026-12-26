@@ -146,7 +146,8 @@ mod tests {
             assert!(r.enabled);
             assert!(r.builtin);
             assert!(r.id.starts_with(BUILTIN_PREFIX));
-            assert!(r.normalized(i).is_ok(), "内置任务 {} 校验失败", r.id);
+            let id = r.id.clone();
+            assert!(r.normalized(i).is_ok(), "内置任务 {} 校验失败", id);
         }
     }
 
