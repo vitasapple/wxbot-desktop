@@ -13,6 +13,18 @@
 - **接口回复**：关键词 → 调用 HTTP 接口 → 把返回内容作为回复
 - **设置**：同一会话回复冷却秒数、仅回复群聊开关、版本与数据目录信息
 
+### 界面预览
+
+| 登录（已登录） | 扫码登录 |
+|---|---|
+| ![登录](docs/screenshots/login.png) | ![扫码](docs/screenshots/qr.png) |
+
+| 固定回复 | 接口回复 |
+|---|---|
+| ![固定回复](docs/screenshots/static.png) | ![接口回复](docs/screenshots/api.png) |
+
+![设置](docs/screenshots/settings.png)
+
 ## 接口回复规则怎么配
 
 | 字段 | 说明 |
