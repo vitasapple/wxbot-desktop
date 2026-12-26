@@ -826,7 +826,8 @@ pub async fn execute(
         FeatureRequest::Weather(q) => {
             let settings = {
                 let state = app.state::<AppState>();
-                state.settings.lock().unwrap().clone()
+                let s = state.settings.lock().unwrap().clone();
+                s
             };
             run_weather(&daemon.http, &q, &settings).await
         }
