@@ -336,7 +336,7 @@
         <div class="card">
           <div class="card-head">
             <h2>使用教程</h2>
-            <span class="pill green"><i></i>v0.7.0</span>
+            <span class="pill green"><i></i>v0.8.0</span>
           </div>
           <p class="desc">五步就能让微信群按关键词自动回复，并只在你想管的群里生效，照着点一遍即可。</p>
           <div class="tut-steps">
@@ -350,7 +350,7 @@
             </div>
             <div class="tut-step">
               <div class="tut-num">3</div>
-              <div><b>启动机器人</b><span>登录成功后点「启动机器人」，左下角状态变成「运行中」就开始了；只有已启用开关的群才会回复。</span></div>
+              <div><b>启动机器人</b><span>登录成功后点「启动机器人」，左下角状态变成「运行中」就开始了；只有已启用开关的群才会回复。点窗口右上角的 ✕ 不会退出，而是<b>隐藏到系统托盘</b>继续在后台运行，要真正退出请右键任务栏右下角的 wxbot 托盘图标 →「退出 wxbot」。</span></div>
             </div>
             <div class="tut-step">
               <div class="tut-num">4</div>
@@ -361,6 +361,16 @@
               <div><b>加自己的关键词</b><span>在「固定回复」加固定内容（文本 / 图片 / 链接 / 名片 / 合并转发），在「接口回复」加调用接口再回复的规则；表单里还能指定「适用群聊」。</span></div>
             </div>
           </div>
+        </div>
+
+        <div class="card">
+          <div class="card-head"><h2>关闭窗口与退出（系统托盘）</h2></div>
+          <ul class="tut-ol">
+            <li>点窗口右上角的 <b>✕</b>：窗口隐藏到系统托盘，机器人继续在后台运行，定时任务照常发送。</li>
+            <li><b>左键单击</b>托盘里的 wxbot 图标：重新显示主界面。</li>
+            <li><b>右键单击</b>托盘图标 →「显示主界面」/「退出 wxbot」：只有点「退出 wxbot」才会真正结束后台程序。</li>
+            <li>注意：退出 wxbot 只关闭本软件，微信后台服务 wx.exe 仍在托盘运行，下次打开 wxbot 会自动复用登录状态。</li>
+          </ul>
         </div>
 
         <div class="card">
@@ -484,6 +494,7 @@
             <div class="faq-item"><div class="faq-q">Q：规则和数据存在哪里？</div><div class="faq-a">存在本机数据目录（「设置」页底部可以看到路径），规则在 rules.json，设置项在 settings.json，不会上传到任何服务器。</div></div>
             <div class="faq-item"><div class="faq-q">Q：折叠消息（合并转发）怎么用？</div><div class="faq-a">① 私聊机器人，把手机里做好的合并转发卡片发给它；② 机器人收到后，<b>引用</b>这张卡片并发送 <code>存%资料</code>，它会回复「已保存素材」；③ 在「固定回复」里加一条规则：关键词「资料」、类型「合并转发」、素材名称「资料」；④ 群里有人发「资料」，机器人就把这张卡片原样转到群里。想换内容就重新发一张卡片再 <code>存%资料</code> 覆盖；不想要了在「固定回复」页底部点「删除」或私聊发 <code>删%资料</code>。注意：只能用「引用」的方式，分隔符是 %，名称不能带空格；只有第一个存素材的人（管理员）的指令有效。</div></div>
             <div class="faq-item"><div class="faq-q">Q：为什么机器人说我引用的不是聊天记录卡片？</div><div class="faq-a">「存%名称」必须引用一条<b>聊天记录卡片</b>（微信里合并转发出来的那种折叠消息），普通文字、图片、链接不行；如果卡片刚发过去还没同步好，等几秒再引用它发一次。机器人只转发自己这个微信号本地收到的卡片，所以要先私聊发给它。</div></div>
+            <div class="faq-item"><div class="faq-q">Q：点右上角 × 关闭窗口后，机器人还在回复吗？怎么真正退出？</div><div class="faq-a">v0.8.0 起点窗口右上角的 ✕ <b>不会退出程序</b>，而是把窗口隐藏到电脑右下角的<b>系统托盘</b>里，机器人、定时发送任务都会继续在后台运行。想重新打开界面：<b>左键单击</b>托盘里的 wxbot 图标，或右键 →「显示主界面」。想真正退出：<b>右键</b>托盘里的 wxbot 图标 →「退出 wxbot」。</div></div>
             <div class="faq-item"><div class="faq-q">Q：机器人在群里不说话了？</div><div class="faq-a">除了原有的检查项，v0.7.0 起还要看两处：①「群聊」页里这个群有没有<b>打开开关</b>（新群默认是关闭的，点「刷新群列表」后打开）；②如果用到了天气、签到等，确认「内置玩法」页对应开关已打开。</div></div>
             <div class="faq-item"><div class="faq-q">Q：只想让机器人在 A 群回复，B 群不要说话？</div><div class="faq-a">打开「群聊」页 → 刷新群列表 → 只把 A 群的开关打开、B 群保持关闭。如果想更细：在「固定回复 / 接口回复」的规则里勾选「适用群聊」只选 A 群，这条规则就只在 A 群生效。</div></div>
             <div class="faq-item"><div class="faq-q">Q：内置玩法的接口收费吗？需要申请 Key 吗？</div><div class="faq-a">不需要。天气用 Open-Meteo（免 Key）、一言用 hitokoto.cn、猫猫图用 thecatapi.com、狗狗图用 dog.ceo，都是公开免费接口；签到、运势、夸夸、答案之书、帮我选、冷笑话的数据直接内置在软件里，不联网也能用。</div></div>

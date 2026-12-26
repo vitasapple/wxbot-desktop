@@ -60,23 +60,33 @@ jobs:
         shell: pwsh
         run: |
           New-Item -ItemType Directory -Force -Path dist | Out-Null
-          Copy-Item "src-tauri/target/release/bundle/nsis/wxbot_0.7.0_x64-setup.exe" "dist/wxbot_0.7.0.exe"
-          Get-Item "dist/wxbot_0.7.0.exe" | Select-Object Name, Length
+          Copy-Item "src-tauri/target/release/bundle/nsis/wxbot_0.8.0_x64-setup.exe" "dist/wxbot_0.8.0.exe"
+          Get-Item "dist/wxbot_0.8.0.exe" | Select-Object Name, Length
 
       - name: Upload installer artifact
         uses: actions/upload-artifact@v4
         with:
           name: wxbot-windows-installer
-          path: dist/wxbot_0.7.0.exe
+          path: dist/wxbot_0.8.0.exe
           if-no-files-found: error
 
       - name: Attach files to GitHub Release
         uses: softprops/action-gh-release@v2
         with:
-          tag_name: v0.7.0
-          name: wxbot v0.7.0（多群管理 + 内置玩法 + 定时发送）
+          tag_name: v0.8.0
+          name: wxbot v0.8.0（关闭窗口收进系统托盘）
           body: |
             ## 下载
+
+            **v0.8.0 更新**
+            - 🧺 **关闭窗口 = 收进系统托盘**：点右上角 ✕ 不再退出程序，窗口隐藏到电脑右下角托盘，机器人、定时发送继续在后台运行
+            - 🖱️ 左键单击托盘里的 wxbot 图标重新打开主界面；右键托盘图标 →「显示主界面」/「退出 wxbot」，只有点「退出 wxbot」才真正退出
+            - 教程页新增「关闭窗口与退出（系统托盘）」说明；隐藏窗口时运行日志会记录一条提示
+
+            **安装**
+            只需下载 **`wxbot_0.8.0.exe`** 这一个文件，双击安装即可（安装包已内置后台程序 wx.exe，不需要再下别的文件）。安装前会自动结束旧版 wx.exe / wxbot.exe。
+
+            ## 第七版改动（v0.7.0）
 
             **v0.7.0 更新**
             - 👥 **群聊管理**：读出微信号加入的所有群聊，每个群单独开关，只有打开开关的群机器人才会回复（新群默认关闭）；固定回复 / 接口回复还能指定「适用群聊」
@@ -84,9 +94,6 @@ jobs:
             - ⏰ **定时发送**：任务表 / 固定回复 / 接口回复 / 已保存的素材都能选日期和时间定时发到指定群，在「定时发送」页查看和删除
             - 内置任务表移除「天气 → 123」示例（由内置玩法的「天气查询」取代）
             - 修复 v0.6.0 单元测试编译失败
-
-            **安装**
-            只需下载 **`wxbot_0.7.0.exe`** 这一个文件，双击安装即可（安装包已内置后台程序 wx.exe，不需要再下别的文件）。安装前会自动结束旧版 wx.exe / wxbot.exe。
 
             ## 第六版改动
 
@@ -96,4 +103,4 @@ jobs:
             - 接口返回支持 `{"type":"forward","alias":"资料"}`
             - 安装包继续内置钩子：安装 / 卸载前自动结束正在运行的 wxbot / wx 后台服务
           files: |
-            dist/wxbot_0.7.0.exe
+            dist/wxbot_0.8.0.exe

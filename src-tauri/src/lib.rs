@@ -967,6 +967,61 @@ fn get_logs(state: State<AppState>) -> Vec<LogItem> {
 }
 
 // ---------------------------------------------------------------------------
+// 系统托盘 & 关闭到托盘
+// ---------------------------------------------------------------------------
+
+/// 只有从托盘菜单点「退出 wxbot」时才会置 true，用来放行窗口关闭事件。
+static QUITTING: AtomicBool = AtomicBool::new(false);
+
+/// 从托盘恢复并聚焦主窗口。
+fn show_main_window(app: &AppHandle) {
+    if let Some(win) = app.get_webview_window("main") {
+        let _ = win.unminimize();
+        let _ = win.show();
+        let _ = win.set_focus();
+    }
+}
+
+/// 创建系统托盘：左键单击恢复窗口，右键弹出「显示主界面 / 退出 wxbot」。
+fn setup_tray(app: &tauri::App) -> tauri::Result<()> {
+    use tauri::menu::{Menu, MenuItem};
+    use tauri::tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent};
+
+    let show_item = MenuItem::with_id(app, "tray-show", "显示主界面", true, None::<&str>)?;
+    let quit_item = MenuItem::with_id(app, "tray-quit", "退出 wxbot", true, None::<&str>)?;
+    let menu = Menu::with_items(app, &[&show_item, &quit_item])?;
+
+    let mut builder = TrayIconBuilder::with_id("wxbot-tray")
+        .tooltip("wxbot · 微信群关键词回复（右键可退出）")
+        .menu(&menu)
+        // 左键不弹菜单，改为恢复窗口；右键才弹菜单
+        .show_menu_on_left_click(false)
+        .on_menu_event(|app, event| match event.id.as_ref() {
+            "tray-show" => show_main_window(app),
+            "tray-quit" => {
+                QUITTING.store(true, Ordering::SeqCst);
+                app.exit(0);
+            }
+            _ => {}
+        })
+        .on_tray_icon_event(|tray, event| {
+            if let TrayIconEvent::Click {
+                button: MouseButton::Left,
+                button_state: MouseButtonState::Up,
+                ..
+            } = event
+            {
+                show_main_window(tray.app_handle());
+            }
+        });
+    if let Some(icon) = app.default_window_icon() {
+        builder = builder.icon(icon.clone());
+    }
+    builder.build(app)?;
+    Ok(())
+}
+
+// ---------------------------------------------------------------------------
 // 入口
 // ---------------------------------------------------------------------------
 
@@ -976,6 +1031,23 @@ pub fn run() {
         .setup(|app| {
             let state = AppState::new(app.handle());
             app.manage(state);
+            // 点窗口右上角关闭按钮时：不退出，只隐藏到系统托盘，机器人和定时任务继续在后台跑
+            if let Some(win) = app.get_webview_window("main") {
+                let w = win.clone();
+                win.on_window_event(move |event| {
+                    if let tauri::WindowEvent::CloseRequested { api, .. } = event {
+                        if !QUITTING.load(Ordering::SeqCst) {
+                            api.prevent_close();
+                            let _ = w.hide();
+                            let app_handle = w.app_handle().clone();
+                            if let Some(st) = app_handle.try_state::<AppState>() {
+                                st.push_log("窗口已隐藏到系统托盘（机器人和定时任务继续在后台运行）；右键托盘图标 → 退出 wxbot 才会真正退出");
+                            }
+                        }
+                    }
+                });
+            }
+            setup_tray(app)?;
             // 启动后顺手把 daemon 拉起来（失败也没关系，界面会提示）
             let handle = app.handle().clone();
             tauri::async_runtime::spawn(async move {
