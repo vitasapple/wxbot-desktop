@@ -737,10 +737,16 @@ fn default_ext(kind: &str) -> &'static str {
     }
 }
 
-/// 从 URL 里取文件名（去掉查询串/锚点）；取不到就按类型给个默认名。
+/// 从 URL 里取文件名（去掉协议、域名、查询串、锚点）；取不到就按类型给个默认名。
 fn file_name_from_url(url: &str, kind: &str) -> String {
     let no_query = url.split(['?', '#']).next().unwrap_or(url);
-    let seg = no_query.trim_end_matches('/').rsplit('/').next().unwrap_or("");
+    // 去掉 "scheme://host" 部分，只看路径；URL 以 / 结尾视为没有文件名
+    let after_host = no_query.splitn(3, '/').nth(2).unwrap_or("");
+    let seg = if after_host.ends_with('/') {
+        ""
+    } else {
+        after_host.rsplit('/').next().unwrap_or("")
+    };
     let mut name = seg.to_string();
     if name.is_empty() {
         name = format!("{}.{}", kind, default_ext(kind));
@@ -920,6 +926,7 @@ mod tests {
             "a.png"
         );
         assert_eq!(file_name_from_url("https://x.com/pic/", "image"), "image.jpg");
+        assert_eq!(file_name_from_url("https://x.com/", "image"), "image.jpg");
         assert_eq!(file_name_from_url("https://x.com/pic/name", "video"), "name.mp4");
     }
 

@@ -408,12 +408,19 @@ pub fn save_rules(path: &Path, rules: &[Rule]) -> Result<(), String> {
 }
 
 /// 去掉消息开头的 @某人（微信里 @ 后面可能跟普通空格或 U+2005）。
+/// 例："@wxbot 天气" -> "天气"；"@群友A @群友B 天气" -> "天气"。
 pub fn strip_leading_mentions(text: &str) -> String {
-    let trimmed = text.trim();
-    if let Ok(re) = regex::Regex::new(r"^(?:\s*@[^\s\u{2005}]+(?=[\s\u{2005}]|$)[\s\u{2005}]*)+") {
-        return re.replace(trimmed, "").trim().to_string();
+    let mut s = text.trim_start_matches(|c: char| c.is_whitespace());
+    while let Some(rest) = s.strip_prefix('@') {
+        // 找到 @名字 后面的第一个空白（普通空格、U+2005、换行等）
+        match rest.find(|c: char| c.is_whitespace()) {
+            Some(i) => {
+                s = rest[i..].trim_start_matches(|c: char| c.is_whitespace());
+            }
+            None => return String::new(),
+        }
     }
-    trimmed.to_string()
+    s.to_string()
 }
 
 #[cfg(test)]
@@ -472,7 +479,7 @@ mod tests {
         let r = rule("exact", &["天气"], "123");
         assert_eq!(r.matches(" 天气 "), Some("天气".to_string()));
         assert_eq!(r.matches("今天天气"), None);
-        let r = rule("regex", &["^天.*气$"], "123");
+        let r = rule("regex", &["^今.*气$"], "123");
         assert_eq!(r.matches("今天气"), Some("今天气".to_string()));
     }
 
