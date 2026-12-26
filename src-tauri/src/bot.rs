@@ -10,7 +10,7 @@ use serde_json::{json, Value};
 use tauri::{AppHandle, Emitter, Manager};
 
 use crate::daemon::{enc, Daemon};
-use crate::rules::strip_leading_mentions;
+use crate::rules::{extract_result, render_template, strip_leading_mentions, ApiConfig, RenderCtx};
 use crate::AppState;
 
 /// 写一条运行日志：进内存缓冲（面板回填）+ 通过事件实时推给前端。
@@ -171,7 +171,7 @@ async fn handle_block(
     }
 }
 
-/// 处理一条新入库的消息：过滤 → 匹配规则 → 发送回复。
+/// 处理一条新入库的消息：过滤 → 匹配规则 → 生成回复（固定文本 / 调接口）→ 发送。
 async fn process_message(app: &AppHandle, daemon: &Daemon, account: &str, mid: &str) {
     let msg = match daemon
         .get_json(&format!("/v1/accounts/{}/messages/{}", enc(account), enc(mid)))
@@ -202,15 +202,12 @@ async fn process_message(app: &AppHandle, daemon: &Daemon, account: &str, mid: &
     if thread.is_empty() {
         return;
     }
-    // 第一版只回复群聊：微信群 ID 以 @chatroom 结尾
-    if !thread.ends_with("@chatroom") {
-        return;
-    }
     let sender = msg.get("senderId").and_then(|v| v.as_str()).unwrap_or("").to_string();
 
-    // 匹配规则 + 每群冷却（这里先用大括号限定 state 的作用域，避免跨 await 持有）
-    let prepared: Option<(String, String)> = {
+    // 设置 + 规则匹配（用大括号限定 state 的作用域，避免跨 await 持有）
+    let (settings, matched) = {
         let state = app.state::<AppState>();
+        let settings = state.settings.lock().unwrap().clone();
         let rules = state.rules.lock().unwrap().clone();
         let mut hit: Option<(crate::rules::Rule, String)> = None;
         for rule in &rules {
@@ -219,28 +216,67 @@ async fn process_message(app: &AppHandle, daemon: &Daemon, account: &str, mid: &
                 break;
             }
         }
-        match hit {
-            Some((rule, keyword)) => {
-                // 同一个群 1.2 秒内最多回复一次，避免刷屏
-                let now = Instant::now();
-                let mut last = state.last_reply.lock().unwrap();
-                if let Some(prev) = last.get(thread) {
-                    if now.duration_since(*prev) < Duration::from_millis(1200) {
-                        return;
-                    }
-                }
-                last.insert(thread.to_string(), now);
-                // 内存里最多记 500 个群
-                if last.len() > 500 {
-                    last.clear();
-                }
-                let reply = rule.render(&keyword, &sender);
-                Some((keyword, reply))
+        (settings, hit)
+    };
+
+    // 是否群聊：微信群 ID 以 @chatroom 结尾
+    let is_group = thread.ends_with("@chatroom");
+    if settings.group_only && !is_group {
+        return;
+    }
+
+    let Some((rule, keyword)) = matched else {
+        return;
+    };
+
+    // 同一个会话的回复冷却，避免刷屏
+    if settings.cooldown_ms > 0 {
+        let state = app.state::<AppState>();
+        let now = Instant::now();
+        let mut last = state.last_reply.lock().unwrap();
+        if let Some(prev) = last.get(thread) {
+            if now.duration_since(*prev) < Duration::from_millis(settings.cooldown_ms) {
+                return;
             }
-            None => None,
+        }
+        last.insert(thread.to_string(), now);
+        // 内存里最多记 500 个会话
+        if last.len() > 500 {
+            last.clear();
+        }
+    }
+
+    let ctx = RenderCtx {
+        keyword: &keyword,
+        text: &text,
+        sender: &sender,
+        group: thread,
+    };
+
+    // 生成回复：固定文本 或 调接口
+    let is_api = rule.action == "api";
+    let reply: Option<String> = if is_api {
+        match call_api(&daemon.http, &rule.api, &ctx).await {
+            Ok(value) => Some(value),
+            Err(e) => {
+                log(app, format!("接口调用失败（关键词「{keyword}」）：{e}"));
+                let fallback = rule.api.fallback.trim().to_string();
+                if fallback.is_empty() {
+                    None
+                } else {
+                    Some(fallback)
+                }
+            }
+        }
+    } else {
+        let rendered = render_template(rule.reply.trim(), &ctx).trim().to_string();
+        if rendered.is_empty() {
+            None
+        } else {
+            Some(rendered)
         }
     };
-    let Some((keyword, reply)) = prepared else {
+    let Some(reply) = reply else {
         return;
     };
 
@@ -263,7 +299,8 @@ async fn process_message(app: &AppHandle, daemon: &Daemon, account: &str, mid: &
                 bot.handled += 1;
             }
             let shown: String = reply.chars().take(60).collect();
-            log(app, format!("命中关键词「{keyword}」→ 已回复：{shown}"));
+            let via = if is_api { "接口" } else { "固定" };
+            log(app, format!("命中关键词「{keyword}」→ 已回复（{via}）：{shown}"));
         }
         Err(e) => {
             {
@@ -273,4 +310,59 @@ async fn process_message(app: &AppHandle, daemon: &Daemon, account: &str, mid: &
             log(app, format!("命中关键词「{keyword}」但回复失败：{e}"));
         }
     }
+}
+
+/// 调用用户配置的 HTTP 接口并取出回复文本。
+/// 占位符 {keyword} {text} {sender} {group} 会在地址和请求体模板里被替换。
+async fn call_api(http: &reqwest::Client, api: &ApiConfig, ctx: &RenderCtx<'_>) -> Result<String, String> {
+    let url = render_template(api.url.trim(), ctx);
+    if !(url.starts_with("http://") || url.starts_with("https://")) {
+        return Err(format!("接口地址不合法：{url}"));
+    }
+    let method = api.method.trim().to_uppercase();
+    let timeout = Duration::from_secs(api.timeout_secs.clamp(1, 30));
+
+    let resp = if method == "POST" {
+        let body_text = render_template(api.body.trim(), ctx);
+        let mut req = http.post(&url).timeout(timeout);
+        if !body_text.is_empty() {
+            if serde_json::from_str::<Value>(&body_text).is_ok() {
+                req = req.header("Content-Type", "application/json").body(body_text);
+            } else {
+                req = req
+                    .header("Content-Type", "text/plain; charset=utf-8")
+                    .body(body_text);
+            }
+        }
+        req.send().await
+    } else {
+        http.get(&url).timeout(timeout).send().await
+    }
+    .map_err(|e| {
+        if e.is_timeout() {
+            format!("请求超时（{} 秒）", timeout.as_secs())
+        } else {
+            format!("请求失败：{e}")
+        }
+    })?;
+
+    let status = resp.status();
+    let text = resp.text().await.map_err(|e| format!("读取响应失败：{e}"))?;
+    if !status.is_success() {
+        let short: String = text.chars().take(120).collect();
+        return Err(format!("接口返回 HTTP {}：{}", status.as_u16(), short));
+    }
+
+    // 没填结果字段：整段响应文本作为回复
+    if api.result_path.trim().is_empty() {
+        let trimmed = text.trim().to_string();
+        if trimmed.is_empty() {
+            return Err("接口返回内容为空".to_string());
+        }
+        return Ok(trimmed);
+    }
+
+    // 填了结果字段：按 JSON 解析后取对应路径
+    let value: Value = serde_json::from_str(&text).map_err(|e| format!("接口返回不是合法 JSON：{e}"))?;
+    extract_result(&value, &api.result_path).ok_or_else(|| format!("接口返回里找不到字段「{}」", api.result_path.trim()))
 }

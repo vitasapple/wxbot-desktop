@@ -4,6 +4,7 @@
 mod bot;
 mod daemon;
 mod rules;
+mod settings;
 
 use std::collections::{HashMap, VecDeque};
 use std::path::{Path, PathBuf};
@@ -18,6 +19,7 @@ use tauri::{AppHandle, Manager, State};
 
 use crate::daemon::{AccountInfo, Daemon};
 use crate::rules::{load_rules as load_rules_file, save_rules as write_rules_file, Rule};
+use crate::settings::{load_settings, save_settings as write_settings_file, Settings};
 
 #[derive(Clone)]
 pub struct LoginSession {
@@ -65,6 +67,8 @@ pub struct AppState {
     pub daemon: Daemon,
     pub rules: Mutex<Vec<Rule>>,
     pub rules_path: PathBuf,
+    pub settings: Mutex<Settings>,
+    pub settings_path: PathBuf,
     pub login: Mutex<Option<LoginSession>>,
     pub bot: Mutex<BotControl>,
     pub logs: Mutex<VecDeque<LogItem>>,
@@ -77,6 +81,8 @@ impl AppState {
         let dir = app.path().app_data_dir().unwrap_or_else(|_| PathBuf::from("."));
         let _ = std::fs::create_dir_all(&dir);
         let rules_path = dir.join("rules.json");
+        let settings_path = dir.join("settings.json");
+        let settings = load_settings(&settings_path);
         let rules = if rules_path.exists() {
             load_rules_file(&rules_path)
         } else {
@@ -84,9 +90,11 @@ impl AppState {
             let seed = vec![Rule {
                 id: "demo-weather".to_string(),
                 enabled: true,
+                action: "static".to_string(),
                 match_mode: "contains".to_string(),
                 keywords: vec!["天气".to_string()],
                 reply: "123".to_string(),
+                api: crate::rules::ApiConfig::default(),
             }];
             let _ = write_rules_file(&rules_path, &seed);
             seed
@@ -95,6 +103,8 @@ impl AppState {
             daemon: Daemon::new(),
             rules: Mutex::new(rules),
             rules_path,
+            settings: Mutex::new(settings),
+            settings_path,
             login: Mutex::new(None),
             bot: Mutex::new(BotControl::default()),
             logs: Mutex::new(VecDeque::new()),
@@ -553,6 +563,51 @@ fn save_rules(app: AppHandle, rules: Vec<Rule>) -> Result<Vec<Rule>, String> {
 }
 
 // ---------------------------------------------------------------------------
+// 设置与关于
+// ---------------------------------------------------------------------------
+
+#[tauri::command]
+fn get_settings(state: State<AppState>) -> Settings {
+    let settings: Settings = state.settings.lock().unwrap().clone();
+    settings
+}
+
+#[tauri::command]
+fn save_settings(app: AppHandle, settings: Settings) -> Result<Settings, String> {
+    let state = app.state::<AppState>();
+    let cleaned = settings.normalized();
+    write_settings_file(&state.settings_path, &cleaned)?;
+    *state.settings.lock().unwrap() = cleaned.clone();
+    Ok(cleaned)
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct AppInfo {
+    pub version: String,
+    pub daemon_base: String,
+    pub data_dir: String,
+    pub rules_path: String,
+    pub settings_path: String,
+}
+
+#[tauri::command]
+fn get_app_info(app: AppHandle) -> AppInfo {
+    let state = app.state::<AppState>();
+    AppInfo {
+        version: env!("CARGO_PKG_VERSION").to_string(),
+        daemon_base: state.daemon.base.clone(),
+        data_dir: state
+            .rules_path
+            .parent()
+            .map(|p| p.display().to_string())
+            .unwrap_or_default(),
+        rules_path: state.rules_path.display().to_string(),
+        settings_path: state.settings_path.display().to_string(),
+    }
+}
+
+// ---------------------------------------------------------------------------
 // 机器人开关与日志
 // ---------------------------------------------------------------------------
 
@@ -652,6 +707,9 @@ pub fn run() {
             logout,
             get_rules,
             save_rules,
+            get_settings,
+            save_settings,
+            get_app_info,
             start_bot,
             stop_bot,
             bot_status,

@@ -7,102 +7,208 @@
   <link rel="stylesheet" href="style.css" />
 </head>
 <body>
-  <header class="topbar">
-    <div class="brand">
-      <div class="logo">w</div>
-      <div>
-        <h1>wxbot</h1>
-        <p>微信群关键词自动回复</p>
+  <div class="app">
+    <!-- 左侧导航 -->
+    <aside class="sidebar">
+      <div class="side-title"><span class="side-logo">🐾</span><span>wxbot 面板</span></div>
+      <nav class="nav" id="nav">
+        <button class="nav-item active" data-page="login"><span class="nav-ico">🔐</span>登录</button>
+        <button class="nav-item" data-page="static"><span class="nav-ico">💬</span>固定回复</button>
+        <button class="nav-item" data-page="api"><span class="nav-ico">🌐</span>接口回复</button>
+        <button class="nav-item" data-page="settings"><span class="nav-ico">⚙️</span>设置</button>
+      </nav>
+      <div class="side-foot">
+        <div class="side-pill" id="side-daemon"><i></i><span>daemon 检测中</span></div>
+        <div class="side-pill" id="side-bot"><i></i><span>机器人未运行</span></div>
       </div>
-    </div>
-    <div class="status-pills">
-      <span class="pill off" id="pill-daemon"><i></i>daemon 检测中…</span>
-      <span class="pill off" id="pill-login"><i></i>未登录</span>
-      <span class="pill off" id="pill-bot"><i></i>机器人未运行</span>
-    </div>
-  </header>
+    </aside>
 
-  <main>
-    <!-- ① 登录 -->
-    <section class="card" id="card-login">
-      <div class="card-head">
-        <h2><span class="step">1</span>微信扫码登录</h2>
-        <span class="muted" id="login-account"></span>
-      </div>
-
-      <div id="login-idle" class="login-body">
-        <p class="muted">用一个微信号扫码登录为机器人（建议用小号）。登录后，该微信号所在群里的新消息会按下面的规则自动回复。</p>
-        <button class="btn primary" id="btn-start-login">获取登录二维码</button>
-      </div>
-
-      <div id="login-qr" class="login-body hidden">
-        <div class="qr-box">
-          <img id="qr-img" alt="登录二维码" width="220" height="220" />
-        </div>
-        <div class="qr-side">
-          <p class="qr-tip">① 打开手机微信「扫一扫」，扫描左侧二维码</p>
-          <p class="qr-tip">② 手机上把「登录」滑到最右并点击确认</p>
-          <p class="qr-tip">③ 点下面的「确认登录」按钮完成登录</p>
-          <div class="row">
-            <button class="btn primary" id="btn-confirm-login">确认登录</button>
-            <button class="btn" id="btn-refresh-qr">刷新二维码</button>
+    <!-- 右侧内容 -->
+    <main class="content" id="content">
+      <!-- ① 登录 -->
+      <section class="page" id="page-login">
+        <div class="card">
+          <div class="card-head">
+            <h2>微信登录</h2>
+            <span class="pill pink" id="login-pill"><i></i>未登录</span>
           </div>
-          <p class="hint" id="login-hint"></p>
-        </div>
-      </div>
 
-      <div id="login-ok" class="login-body hidden">
-        <div class="ok-badge">✓ 已登录</div>
-        <p class="muted" id="login-ok-text"></p>
-        <button class="btn ghost" id="btn-logout">退出登录</button>
-      </div>
-    </section>
+          <div id="login-idle">
+            <p class="desc">用一个微信号扫码登录为机器人（建议小号）。登录后，该微信号所在群的新消息会按规则自动回复。</p>
+            <button class="btn teal" id="btn-start-login">获取登录二维码</button>
+          </div>
 
-    <!-- ② 规则列表 -->
-    <section class="card" id="card-rules">
-      <div class="card-head">
-        <h2><span class="step">2</span>关键词回复规则</h2>
-        <span class="muted" id="rules-count"></span>
-      </div>
+          <div id="login-qr" class="qr-wrap hidden">
+            <div class="qr-box"><img id="qr-img" width="176" height="176" alt="登录二维码" /></div>
+            <div class="qr-side">
+              <p>① 手机微信「扫一扫」扫左边二维码</p>
+              <p>② 手机上点击「确认登录」</p>
+              <p>③ 点下面按钮完成登录</p>
+              <div class="row">
+                <button class="btn teal" id="btn-confirm-login">确认登录</button>
+                <button class="btn yellow" id="btn-refresh-qr">刷新二维码</button>
+              </div>
+              <p class="hint" id="login-hint"></p>
+            </div>
+          </div>
 
-      <form id="rule-form" class="rule-form">
-        <div class="field grow">
-          <label for="input-keywords">关键词（多个用逗号分隔）</label>
-          <input id="input-keywords" type="text" placeholder="例如：天气" autocomplete="off" />
+          <div id="login-ok" class="ok-row hidden">
+            <span class="pill green"><i></i>已登录</span>
+            <span class="ok-text" id="login-ok-text"></span>
+            <button class="btn white small" id="btn-logout">退出登录</button>
+          </div>
         </div>
-        <div class="field small">
-          <label for="input-match">匹配方式</label>
-          <select id="input-match">
-            <option value="contains">包含关键词</option>
-            <option value="exact">完全相等</option>
-            <option value="regex">正则表达式</option>
-          </select>
-        </div>
-        <div class="field grow">
-          <label for="input-reply">回复内容</label>
-          <input id="input-reply" type="text" placeholder="例如：123" autocomplete="off" />
-        </div>
-        <button class="btn primary" type="submit" id="btn-add-rule">添加规则</button>
-      </form>
-      <p class="form-error" id="rule-error"></p>
 
-      <div id="rules-empty" class="empty hidden">还没有规则。加一条试试：关键词「天气」→ 回复「123」。</div>
-      <ul id="rule-list" class="rule-list"></ul>
-    </section>
-
-    <!-- ③ 机器人 -->
-    <section class="card" id="card-bot">
-      <div class="card-head">
-        <h2><span class="step">3</span>机器人</h2>
-        <div class="row">
-          <button class="btn primary" id="btn-bot-start">启动机器人</button>
-          <button class="btn" id="btn-bot-stop">停止</button>
+        <div class="card">
+          <div class="card-head">
+            <h2>机器人</h2>
+            <div class="row">
+              <button class="btn teal" id="btn-bot-start">▶ 启动机器人</button>
+              <button class="btn yellow" id="btn-bot-stop">■ 停止</button>
+            </div>
+          </div>
+          <p class="desc" id="bot-summary">先在上方完成微信扫码登录，再点「启动机器人」。</p>
         </div>
-      </div>
-      <p class="muted" id="bot-summary">先在上方完成微信登录，再点击「启动机器人」。</p>
-      <div class="logs" id="log-box"></div>
-    </section>
-  </main>
+
+        <div class="card">
+          <div class="card-head">
+            <h2>运行日志</h2>
+            <button class="btn yellow small" id="btn-clear-log">清空</button>
+          </div>
+          <div class="logs" id="log-box"></div>
+        </div>
+      </section>
+
+      <!-- ② 固定回复 -->
+      <section class="page hidden" id="page-static">
+        <div class="card">
+          <div class="card-head"><h2>添加固定回复</h2></div>
+          <form id="static-form" class="form-grid">
+            <div class="field grow2">
+              <label for="static-keywords">关键词（多个用逗号分隔）</label>
+              <input id="static-keywords" type="text" placeholder="例如：天气" autocomplete="off" />
+            </div>
+            <div class="field w-s">
+              <label for="static-match">匹配方式</label>
+              <select id="static-match">
+                <option value="contains">包含关键词</option>
+                <option value="exact">完全相等</option>
+                <option value="regex">正则表达式</option>
+              </select>
+            </div>
+            <div class="field grow2">
+              <label for="static-reply">回复内容</label>
+              <input id="static-reply" type="text" placeholder="例如：123" autocomplete="off" />
+            </div>
+            <button class="btn teal" type="submit">＋ 添加</button>
+          </form>
+          <p class="form-error" id="static-error"></p>
+          <p class="tip">回复内容支持占位符：<code>{keyword}</code> 命中的关键词 · <code>{text}</code> 完整消息 · <code>{sender}</code> 发送者 · <code>{group}</code> 群 ID</p>
+        </div>
+
+        <div class="card">
+          <div class="card-head">
+            <h2>固定回复列表</h2>
+            <span class="muted" id="static-count"></span>
+          </div>
+          <div id="static-empty" class="empty hidden">还没有固定回复。加一条试试：关键词「天气」→ 回复「123」。</div>
+          <ul id="static-list" class="rule-list"></ul>
+        </div>
+      </section>
+
+      <!-- ③ 接口回复 -->
+      <section class="page hidden" id="page-api">
+        <div class="card">
+          <div class="card-head"><h2>添加接口回复</h2></div>
+          <form id="api-form" class="form-grid">
+            <div class="field grow2">
+              <label for="api-keywords">关键词（多个用逗号分隔）</label>
+              <input id="api-keywords" type="text" placeholder="例如：天气" autocomplete="off" />
+            </div>
+            <div class="field w-s">
+              <label for="api-match">匹配方式</label>
+              <select id="api-match">
+                <option value="contains">包含关键词</option>
+                <option value="exact">完全相等</option>
+                <option value="regex">正则表达式</option>
+              </select>
+            </div>
+            <div class="field w-xxs">
+              <label for="api-method">方法</label>
+              <select id="api-method">
+                <option value="GET">GET</option>
+                <option value="POST">POST</option>
+              </select>
+            </div>
+            <div class="field w-xxs">
+              <label for="api-timeout">超时(秒)</label>
+              <input id="api-timeout" type="number" min="1" max="30" value="8" />
+            </div>
+            <div class="field full">
+              <label for="api-url">接口地址（可带占位符）</label>
+              <input id="api-url" type="text" placeholder="https://api.example.com/weather?city={keyword}" autocomplete="off" />
+            </div>
+            <div class="field full">
+              <label for="api-body">请求体模板（POST 时发送；是合法 JSON 就按 JSON 发，否则按文本发）</label>
+              <textarea id="api-body" rows="2" spellcheck="false" placeholder='{"city": "{keyword}", "text": "{text}"}'></textarea>
+            </div>
+            <div class="field grow2">
+              <label for="api-result-path">结果字段（JSON 路径，留空则用整段响应文本）</label>
+              <input id="api-result-path" type="text" placeholder="例如 data.text 或 content" autocomplete="off" />
+            </div>
+            <div class="field grow2">
+              <label for="api-fallback">失败兜底回复（留空则接口失败时不回复）</label>
+              <input id="api-fallback" type="text" placeholder="例如：接口开小差了，稍后再试" autocomplete="off" />
+            </div>
+            <button class="btn teal" type="submit">＋ 添加</button>
+          </form>
+          <p class="form-error" id="api-error"></p>
+          <p class="tip">可用占位符：<code>{keyword}</code> 命中的关键词 · <code>{text}</code> 完整消息 · <code>{sender}</code> 发送者 · <code>{group}</code> 群 ID。接口返回 JSON 时用「结果字段」取文本（支持 <code>data.list.0.text</code> 这种点号路径），返回纯文本则把结果字段留空。</p>
+        </div>
+
+        <div class="card">
+          <div class="card-head">
+            <h2>接口回复列表</h2>
+            <span class="muted" id="api-count"></span>
+          </div>
+          <div id="api-empty" class="empty hidden">还没有接口回复。点上面的表单添加一条，命中关键词后会调接口并把结果回复到群里。</div>
+          <ul id="api-list" class="rule-list"></ul>
+        </div>
+      </section>
+
+      <!-- ④ 设置 -->
+      <section class="page hidden" id="page-settings">
+        <div class="card">
+          <div class="card-head"><h2>机器人设置</h2></div>
+          <div class="setting-row">
+            <div>
+              <div class="setting-name">同一会话回复冷却（秒）</div>
+              <div class="setting-desc">两次自动回复之间的最短间隔，避免刷屏；填 0 表示不限制</div>
+            </div>
+            <input id="set-cooldown" class="num" type="number" min="0" max="60" step="0.1" />
+          </div>
+          <div class="setting-row">
+            <div>
+              <div class="setting-name">只回复群聊</div>
+              <div class="setting-desc">开启后只回复群消息；关闭后私聊消息命中关键词也会自动回复</div>
+            </div>
+            <label class="switch"><input type="checkbox" id="set-group-only" /><span class="slider"></span></label>
+          </div>
+          <div class="row">
+            <button class="btn teal" id="btn-save-settings">保存设置</button>
+            <span class="hint ok" id="settings-hint"></span>
+          </div>
+        </div>
+
+        <div class="card">
+          <div class="card-head"><h2>关于</h2></div>
+          <div class="kv"><span>版本</span><b id="about-version">-</b></div>
+          <div class="kv"><span>后台服务地址</span><b id="about-daemon">-</b></div>
+          <div class="kv"><span>数据目录</span><b id="about-data">-</b></div>
+        </div>
+      </section>
+    </main>
+  </div>
 
   <script src="app.js"></script>
 </body>
