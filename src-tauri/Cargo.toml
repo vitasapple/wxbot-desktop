@@ -1,6 +1,6 @@
 [package]
 name = "wxbot"
-version = "0.8.0"
+version = "0.8.1"
 description = "微信群关键词自动回复桌面客户端"
 edition = "2021"
 

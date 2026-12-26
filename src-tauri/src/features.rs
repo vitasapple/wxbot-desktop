@@ -35,7 +35,7 @@ const CATALOG: &[Meta] = &[
         name: "天气查询",
         emoji: "🌤️",
         category: "tool",
-        desc: "查今天天气和穿衣建议（Open-Meteo 免费接口，不用申请 Key）。发「天气 北京」或「北京天气」；只发「天气」会按机器人所在电脑的 IP 定位当前城市。",
+        desc: "查今天天气和穿衣建议（Open-Meteo + OpenStreetMap 免费接口，不用申请 Key，县级市如晋江、石狮也能查）。发「天气 北京」「晋江天气」或「北京天气」；只发「天气」会按机器人所在电脑的 IP 定位当前城市。",
         keywords: &["天气", "天气 北京", "北京天气"],
         example: "天气 北京 / 北京天气 / 天气",
         online: true,
@@ -599,7 +599,7 @@ async fn fetch_json(http: &reqwest::Client, url: &str) -> Result<Value, String> 
     let resp = http
         .get(url)
         .timeout(Duration::from_secs(10))
-        .header("User-Agent", "Mozilla/5.0 (Windows NT 10.0; Win64; x64) wxbot/0.7")
+        .header("User-Agent", "Mozilla/5.0 (Windows NT 10.0; Win64; x64) wxbot/0.8")
         .send()
         .await
         .map_err(|e| {
@@ -616,6 +616,116 @@ async fn fetch_json(http: &reqwest::Client, url: &str) -> Result<Value, String> 
     resp.json::<Value>()
         .await
         .map_err(|e| format!("解析接口返回失败：{e}"))
+}
+
+/// Photon（OpenStreetMap）里可当作「城市」的 place 类型及优先级（数字越小越优先）。
+fn photon_place_rank(value: &str) -> Option<u8> {
+    Some(match value {
+        "city" | "municipality" => 0,
+        "province" | "state" => 1,
+        "region" | "county" | "district" => 2,
+        "town" | "borough" => 3,
+        "village" => 4,
+        "hamlet" | "locality" => 5,
+        _ => return None,
+    })
+}
+
+fn has_cjk(s: &str) -> bool {
+    s.chars().any(|c| ('\u{4e00}'..='\u{9fff}').contains(&c))
+}
+
+fn city_name_matches(query: &str, name: &str) -> bool {
+    let q = query.trim().trim_end_matches(|c| matches!(c, '市' | '县' | '区' | '省'));
+    let n = name.trim().trim_end_matches(|c| matches!(c, '市' | '县' | '区' | '省'));
+    !q.is_empty() && !n.is_empty() && (n == q || n.contains(q) || q.contains(n))
+}
+
+/// 从 Photon（OpenStreetMap）的返回里挑出最合适的城市 / 行政区。
+/// Open-Meteo 的城市库来自 GeoNames，国内县级市和部分地级市（如 晋江、泉州）查不到，
+/// 所以查不到时用这份数据兜底。返回 (名称, 所属省市, 纬度, 经度)。
+pub fn parse_photon_place(v: &Value, query: &str) -> Option<(String, String, f64, f64)> {
+    let feats = v.get("features")?.as_array()?;
+    // 中文查询必须能对上名字，避免把河名 / 同名村子当成城市；英文等外文查询直接取排名最高的行政区
+    let require_match = has_cjk(query);
+    let mut best: Option<(u8, usize, String, String, f64, f64)> = None;
+    for (idx, f) in feats.iter().enumerate() {
+        let p = f.get("properties")?;
+        if p.get("osm_key").and_then(|x| x.as_str()) != Some("place") {
+            continue;
+        }
+        let Some(rank) = p
+            .get("osm_value")
+            .and_then(|x| x.as_str())
+            .and_then(photon_place_rank)
+        else {
+            continue;
+        };
+        let Some(name) = p
+            .get("name")
+            .and_then(|x| x.as_str())
+            .map(|s| s.trim())
+            .filter(|s| !s.is_empty())
+        else {
+            continue;
+        };
+        if require_match && !city_name_matches(query, name) {
+            continue;
+        }
+        let coords = f.pointer("/geometry/coordinates").and_then(|c| c.as_array());
+        let (Some(lon), Some(lat)) = (
+            coords.and_then(|c| c.first()).and_then(|x| x.as_f64()),
+            coords.and_then(|c| c.get(1)).and_then(|x| x.as_f64()),
+        ) else {
+            continue;
+        };
+        let mut region_parts: Vec<String> = Vec::new();
+        for key in ["state", "county"] {
+            if let Some(r) = p.get(key).and_then(|x| x.as_str()) {
+                let r = r.trim();
+                if !r.is_empty() && r != name && !region_parts.iter().any(|x| x == r) {
+                    region_parts.push(r.to_string());
+                }
+            }
+        }
+        if let Some(country) = p.get("country").and_then(|x| x.as_str()) {
+            let country = country.trim();
+            if !country.is_empty()
+                && country != "中国"
+                && country != "China"
+                && !region_parts.iter().any(|x| x == country)
+            {
+                region_parts.push(country.to_string());
+            }
+        }
+        let better = match &best {
+            None => true,
+            Some((br, bi, ..)) => (rank, idx) < (*br, *bi),
+        };
+        if better {
+            best = Some((
+                rank,
+                idx,
+                name.to_string(),
+                region_parts.join(" "),
+                lat,
+                lon,
+            ));
+        }
+    }
+    best.map(|(_, _, name, region, lat, lon)| (name, region, lat, lon))
+}
+
+async fn photon_lookup(
+    http: &reqwest::Client,
+    city: &str,
+) -> Result<Option<(String, String, f64, f64)>, String> {
+    let url = format!(
+        "https://photon.komoot.io/api/?q={}&limit=10",
+        enc(city)
+    );
+    let v = fetch_json(http, &url).await?;
+    Ok(parse_photon_place(&v, city))
 }
 
 async fn locate_city(
@@ -656,36 +766,46 @@ async fn locate_city(
         "https://geocoding-api.open-meteo.com/v1/search?name={}&count=1&language=zh&format=json",
         enc(city)
     );
-    let v = fetch_json(http, &url)
-        .await
-        .map_err(|e| format!("查询城市失败：{e}"))?;
-    let Some(first) = v
-        .get("results")
-        .and_then(|x| x.as_array())
-        .and_then(|a| a.first())
-    else {
-        return Err(format!("没找到城市「{city}」，换个写法试试，比如：天气 北京"));
-    };
-    let (Some(lat), Some(lon)) = (
-        first.get("latitude").and_then(|x| x.as_f64()),
-        first.get("longitude").and_then(|x| x.as_f64()),
-    ) else {
-        return Err("城市坐标解析失败，稍后再试试".to_string());
-    };
-    let name = first
-        .get("name")
-        .and_then(|x| x.as_str())
-        .unwrap_or(city)
-        .to_string();
-    let region = [first.get("admin1"), first.get("country")]
-        .into_iter()
-        .flatten()
-        .filter_map(|x| x.as_str())
-        .map(|s| s.trim())
-        .filter(|s| !s.is_empty() && *s != name.as_str())
-        .collect::<Vec<_>>()
-        .join(" ");
-    Ok((name, region, lat, lon))
+    let primary = fetch_json(http, &url).await;
+    if let Ok(v) = &primary {
+        if let Some(first) = v
+            .get("results")
+            .and_then(|x| x.as_array())
+            .and_then(|a| a.first())
+        {
+            let (Some(lat), Some(lon)) = (
+                first.get("latitude").and_then(|x| x.as_f64()),
+                first.get("longitude").and_then(|x| x.as_f64()),
+            ) else {
+                return Err("城市坐标解析失败，稍后再试试".to_string());
+            };
+            let name = first
+                .get("name")
+                .and_then(|x| x.as_str())
+                .unwrap_or(city)
+                .to_string();
+            let region = [first.get("admin1"), first.get("country")]
+                .into_iter()
+                .flatten()
+                .filter_map(|x| x.as_str())
+                .map(|s| s.trim())
+                .filter(|s| !s.is_empty() && *s != name.as_str())
+                .collect::<Vec<_>>()
+                .join(" ");
+            return Ok((name, region, lat, lon));
+        }
+    }
+    // Open-Meteo 查不到（国内县级市 / 部分地级市常见，如晋江、泉州）→ 用 OpenStreetMap 的 Photon 兜底
+    match photon_lookup(http, city).await {
+        Ok(Some(found)) => return Ok(found),
+        Ok(None) => {}
+        Err(e) => {
+            if let Err(oe) = primary {
+                return Err(format!("查询城市失败：{oe}（备用城市库：{e}）"));
+            }
+        }
+    }
+    Err(format!("没找到城市「{city}」，换个写法试试，比如：天气 北京"))
 }
 
 async fn run_weather(http: &reqwest::Client, city: &str) -> FeatureAction {
@@ -1235,6 +1355,7 @@ fn run_joke() -> FeatureAction {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use serde_json::json;
 
     #[test]
     fn catalog_ids_are_unique_and_valid() {
@@ -1267,6 +1388,67 @@ mod tests {
         // 不带「天气」两个字、或者是在闲聊，不触发
         assert_eq!(parse_weather("北京"), None);
         assert_eq!(parse_weather("今天天气真不错"), None);
+        // 县级市：「晋江天气」要能解析出城市「晋江」
+        assert_eq!(parse_weather("晋江天气"), Some("晋江".to_string()));
+        assert_eq!(parse_weather("天气 晋江市"), Some("晋江".to_string()));
+    }
+
+    #[test]
+    fn photon_place_parsing_picks_city_over_river_or_town() {
+        // 模拟 Photon 对「晋江」的返回：第一条是河，后面才有「晋江市」这个 city
+        let jinjiang = json!({
+            "features": [
+                {"properties": {"osm_key": "waterway", "osm_value": "river", "name": "晋江", "state": "福建省", "country": "中国"},
+                 "geometry": {"type": "Point", "coordinates": [118.531, 24.942]}},
+                {"properties": {"osm_key": "railway", "osm_value": "station", "name": "晋江", "city": "晋江市", "county": "泉州市", "state": "福建省", "country": "中国"},
+                 "geometry": {"type": "Point", "coordinates": [118.454, 24.798]}},
+                {"properties": {"osm_key": "place", "osm_value": "city", "name": "晋江市", "county": "泉州市", "state": "福建省", "country": "中国"},
+                 "geometry": {"type": "Point", "coordinates": [118.548, 24.784]}}
+            ]
+        });
+        let got = parse_photon_place(&jinjiang, "晋江").expect("should find 晋江市");
+        assert_eq!(got.0, "晋江市");
+        assert_eq!(got.1, "福建省 泉州市");
+        assert!((got.2 - 24.784).abs() < 1e-6);
+        assert!((got.3 - 118.548).abs() < 1e-6);
+
+        // 只有同名河流时，不能把河当成城市
+        let river_only = json!({
+            "features": [
+                {"properties": {"osm_key": "waterway", "osm_value": "river", "name": "晋江", "country": "中国"},
+                 "geometry": {"type": "Point", "coordinates": [118.531, 24.942]}}
+            ]
+        });
+        assert!(parse_photon_place(&river_only, "晋江").is_none());
+
+        // 昆山：同名村子 / 镇排在前面，也应该选到「昆山市」（place city）
+        let kunshan = json!({
+            "features": [
+                {"properties": {"osm_key": "place", "osm_value": "village", "name": "昆山", "state": "四川省", "country": "中国"},
+                 "geometry": {"type": "Point", "coordinates": [103.847, 30.541]}},
+                {"properties": {"osm_key": "place", "osm_value": "town", "name": "昆山镇", "county": "无为市", "state": "安徽省", "country": "中国"},
+                 "geometry": {"type": "Point", "coordinates": [117.588, 31.028]}},
+                {"properties": {"osm_key": "place", "osm_value": "city", "name": "昆山市", "city": "苏州市", "state": "江苏省", "country": "中国"},
+                 "geometry": {"type": "Point", "coordinates": [120.976, 31.387]}}
+            ]
+        });
+        let got = parse_photon_place(&kunshan, "昆山").expect("should find 昆山市");
+        assert_eq!(got.0, "昆山市");
+        assert_eq!(got.1, "江苏省");
+        assert!((got.2 - 31.387).abs() < 1e-6);
+
+        // 英文城市名：不要求中文名字匹配，取优先级最高的行政区
+        let tokyo = json!({
+            "features": [
+                {"properties": {"osm_key": "amenity", "osm_value": "studio", "name": "TOKYO-FM", "country": "日本"},
+                 "geometry": {"type": "Point", "coordinates": [139.743, 35.683]}},
+                {"properties": {"osm_key": "place", "osm_value": "province", "name": "東京都", "country": "日本"},
+                 "geometry": {"type": "Point", "coordinates": [139.764, 35.677]}}
+            ]
+        });
+        let got = parse_photon_place(&tokyo, "Tokyo").expect("should find 東京都");
+        assert_eq!(got.0, "東京都");
+        assert_eq!(got.1, "日本");
     }
 
     #[test]

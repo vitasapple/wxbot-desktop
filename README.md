@@ -3,7 +3,7 @@
 微信群关键词自动回复工具，基于 **Tauri v2 + Rust**，只支持 Windows。
 底层复用开源项目 [agent-wechat](https://github.com/thisnick/agent-wechat) 的 `wx.exe`（微信协议 daemon，MIT 协议）：客户端启动时会自动在后台拉起它，通过本地 HTTP API（127.0.0.1:6174）完成登录、收消息、发消息。
 
-## 界面（v0.8.0）
+## 界面（v0.8.1）
 
 动森风左右布局，默认窗口 880×600（可拉伸）：
 
@@ -24,6 +24,8 @@
 > v0.5.0 起安装包内置 NSIS 钩子：安装 / 卸载前自动结束正在运行的旧版 `wxbot.exe` 和常驻的 `wx.exe`，修复覆盖安装时报 `Error opening file for writing: ...\AppData\Local\wxbot\wx.exe` 的问题（旧版安装包遇到此报错时，手动在任务管理器结束 `wx.exe` 后点「重试」即可）。
 >
 > v0.6.0 起合并转发（折叠消息）改为「私聊引用卡片 + `存%名称` 保存素材 → 群里发关键词原样转发」，不再需要填会话 ID / 消息 ID；原来的「按来源会话 / 关键词自动打包」模式已移除。
+>
+> v0.8.1 起：修复天气查询对国内县级市 / 部分地级市提示「没找到城市」的问题（例如发送「晋江天气」）。Open-Meteo 自带城市库来自 GeoNames，缺少晋江、泉州等城市；现在查不到时会自动改用 OpenStreetMap 的 Photon 城市库兜底，并优先选「市」级行政区（不会把同名河流 / 村子当城市）。
 >
 > v0.8.0 起：**关闭窗口 = 收到系统托盘**。点右上角 ✕ 不再退出程序，机器人、定时发送都继续在后台运行；左键单击托盘图标恢复主界面，右键托盘图标 →「退出 wxbot」才真正退出。
 >
@@ -70,7 +72,7 @@
 
 | 玩法 | 关键词示例 | 数据来源 |
 |---|---|---|
-| 🌤️ 天气查询 | `天气 北京`、`北京天气`、`天气`（不带城市按机器人电脑 IP 定位） | Open-Meteo（免 Key）+ ipwho.is；回复当前温度/体感/湿度/风速/今日高低温/降水概率/穿衣建议 |
+| 🌤️ 天气查询 | `天气 北京`、`晋江天气`、`北京天气`、`天气`（不带城市按机器人电脑 IP 定位） | Open-Meteo（天气）+ Open-Meteo / OpenStreetMap Photon（城市定位，国内县级市如晋江、泉州、石狮也能查）+ ipwho.is；回复当前温度/体感/湿度/风速/今日高低温/降水概率/穿衣建议 |
 | 💬 一言 / 金句 | `一言`、`金句`、`语录` | hitokoto.cn |
 | 🐱 随机猫猫图 | `猫猫`、`来只猫`、`吸猫` | thecatapi.com |
 | 🐶 随机狗狗图 | `狗狗`、`来只狗`、`撸狗` | dog.ceo |
@@ -197,8 +199,8 @@ npx tauri build
 
 推送到 `main` 分支或手动触发后，GitHub Actions（`.github/workflows/build.yml`）会自动构建并：
 - 跑一遍 Rust 单元测试（`cargo test --lib`）
-- 上传 artifact `wxbot-windows-installer`（单个安装包 `wxbot_0.8.0.exe`，已内置 `wx.exe`）
-- 把 `wxbot_0.8.0.exe` 挂到 Release `v0.8.0`（只需下载这一个文件）
+- 上传 artifact `wxbot-windows-installer`（单个安装包 `wxbot_0.8.1.exe`，已内置 `wx.exe`）
+- 把 `wxbot_0.8.1.exe` 挂到 Release `v0.8.1`（只需下载这一个文件）
 
 ## 目录结构
 

@@ -336,7 +336,7 @@
         <div class="card">
           <div class="card-head">
             <h2>使用教程</h2>
-            <span class="pill green"><i></i>v0.8.0</span>
+            <span class="pill green"><i></i>v0.8.1</span>
           </div>
           <p class="desc">五步就能让微信群按关键词自动回复，并只在你想管的群里生效，照着点一遍即可。</p>
           <div class="tut-steps">
@@ -455,7 +455,7 @@
             <table class="task-table tut-table">
               <thead><tr><th>玩法</th><th>怎么用</th></tr></thead>
               <tbody>
-                <tr><td><span class="type-chip link">🌤️ 天气查询</span></td><td>发送 <code>天气 北京</code> / <code>北京天气</code> / <code>天气</code>（不带城市按机器人电脑的 IP 定位）。数据来自 Open-Meteo 免费接口，回复当前温度、体感、湿度、风速、今日高低温、降水概率和穿衣建议</td></tr>
+                <tr><td><span class="type-chip link">🌤️ 天气查询</span></td><td>发送 <code>天气 北京</code> / <code>晋江天气</code> / <code>北京天气</code> / <code>天气</code>（不带城市按机器人电脑的 IP 定位）。数据来自 Open-Meteo（天气）+ OpenStreetMap（城市定位，国内县级市如晋江、石狮也能查），回复当前温度、体感、湿度、风速、今日高低温、降水概率和穿衣建议</td></tr>
                 <tr><td><span class="type-chip">💬 一言 / 金句</span></td><td>发送 <code>一言</code> / <code>金句</code> / <code>语录</code>，随机一句名言或动漫台词（hitokoto.cn 免费接口）</td></tr>
                 <tr><td><span class="type-chip image">🐱 随机猫猫图</span></td><td>发送 <code>猫猫</code> / <code>来只猫</code> / <code>吸猫</code>，机器人直接发一张猫猫图片（thecatapi.com 免费接口）</td></tr>
                 <tr><td><span class="type-chip image">🐶 随机狗狗图</span></td><td>发送 <code>狗狗</code> / <code>来只狗</code> / <code>撸狗</code>，机器人直接发一张狗狗图片（dog.ceo 免费接口）</td></tr>
@@ -497,7 +497,7 @@
             <div class="faq-item"><div class="faq-q">Q：点右上角 × 关闭窗口后，机器人还在回复吗？怎么真正退出？</div><div class="faq-a">v0.8.0 起点窗口右上角的 ✕ <b>不会退出程序</b>，而是把窗口隐藏到电脑右下角的<b>系统托盘</b>里，机器人、定时发送任务都会继续在后台运行。想重新打开界面：<b>左键单击</b>托盘里的 wxbot 图标，或右键 →「显示主界面」。想真正退出：<b>右键</b>托盘里的 wxbot 图标 →「退出 wxbot」。</div></div>
             <div class="faq-item"><div class="faq-q">Q：机器人在群里不说话了？</div><div class="faq-a">除了原有的检查项，v0.7.0 起还要看两处：①「群聊」页里这个群有没有<b>打开开关</b>（新群默认是关闭的，点「刷新群列表」后打开）；②如果用到了天气、签到等，确认「内置玩法」页对应开关已打开。</div></div>
             <div class="faq-item"><div class="faq-q">Q：只想让机器人在 A 群回复，B 群不要说话？</div><div class="faq-a">打开「群聊」页 → 刷新群列表 → 只把 A 群的开关打开、B 群保持关闭。如果想更细：在「固定回复 / 接口回复」的规则里勾选「适用群聊」只选 A 群，这条规则就只在 A 群生效。</div></div>
-            <div class="faq-item"><div class="faq-q">Q：内置玩法的接口收费吗？需要申请 Key 吗？</div><div class="faq-a">不需要。天气用 Open-Meteo（免 Key）、一言用 hitokoto.cn、猫猫图用 thecatapi.com、狗狗图用 dog.ceo，都是公开免费接口；签到、运势、夸夸、答案之书、帮我选、冷笑话的数据直接内置在软件里，不联网也能用。</div></div>
+            <div class="faq-item"><div class="faq-q">Q：内置玩法的接口收费吗？需要申请 Key 吗？</div><div class="faq-a">不需要。天气用 Open-Meteo + OpenStreetMap Photon（免 Key，查不到的城市会自动换备用城市库）、一言用 hitokoto.cn、猫猫图用 thecatapi.com、狗狗图用 dog.ceo，都是公开免费接口；签到、运势、夸夸、答案之书、帮我选、冷笑话的数据直接内置在软件里，不联网也能用。</div></div>
             <div class="faq-item"><div class="faq-q">Q：找不到「语音」「视频」回复了？</div><div class="faq-a">v0.4.0 起已移除语音和视频回复（它们依赖体积很大的 FFmpeg，不是高频功能）。现在支持文本、图片（多条）、链接卡片、微信名片，以及接口返回以上类型。</div></div>
           </div>
         </div>
