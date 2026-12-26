@@ -4,7 +4,7 @@ const { listen } = window.__TAURI__.event;
 
 const $ = (id) => document.getElementById(id);
 const MATCH_LABEL = { contains: '包含关键词', exact: '完全相等', regex: '正则匹配' };
-const REPLY_TYPE_LABEL = { text: '文本', image: '图片', link: '链接', card: '名片', api: '接口' };
+const REPLY_TYPE_LABEL = { text: '文本', image: '图片', link: '链接', card: '名片', forward: '合并转发', api: '接口' };
 
 const MEDIA_CFG = {
   image: {
@@ -312,6 +312,10 @@ function defaultLink() {
   return { url: '', title: '', description: '', thumbnailUrl: '' };
 }
 
+function defaultForward() {
+  return { source: '', search: '', count: 5, title: '', note: '' };
+}
+
 async function loadRules() {
   const res = await call('get_rules');
   if (!res.ok) return;
@@ -362,6 +366,16 @@ function ruleSummary(rule) {
   if (type === 'card') {
     const id = (rule.card && rule.card.contactId) || '';
     return id === 'self' ? '机器人自己的名片（self）' : `名片 ${id}`;
+  }
+  if (type === 'forward') {
+    const f = rule.forward || defaultForward();
+    const count = parseInt(f.count, 10) || 5;
+    const parts = [];
+    parts.push(`合并转发最多 ${count} 条`);
+    if (f.source) parts.push(`来源 ${f.source}`);
+    if (f.search) parts.push(`关键词「${f.search}」`);
+    if (f.title) parts.push(`标题「${f.title}」`);
+    return parts.join(' · ');
   }
   return rule.reply || '';
 }
@@ -541,6 +555,7 @@ function syncStaticFormType() {
   $('static-reply-media').classList.toggle('hidden', !isMedia);
   $('static-reply-link').classList.toggle('hidden', type !== 'link');
   $('static-reply-card').classList.toggle('hidden', type !== 'card');
+  $('static-reply-forward').classList.toggle('hidden', type !== 'forward');
   if (isMedia) {
     const cfg = MEDIA_CFG[type];
     $('static-media-label').textContent = cfg.label;
@@ -608,6 +623,7 @@ $('static-form').addEventListener('submit', async (event) => {
     media: { source: '' },
     link: defaultLink(),
     card: { contactId: '' },
+    forward: defaultForward(),
     api: defaultApi(),
     builtin: false,
     title: '',
@@ -646,6 +662,22 @@ $('static-form').addEventListener('submit', async (event) => {
       $('static-error').textContent = '请填写联系人 ID（填 self 表示机器人自己的名片）';
       return;
     }
+  } else if (type === 'forward') {
+    let count = parseInt($('static-fwd-count').value, 10);
+    if (!Number.isFinite(count)) count = 5;
+    count = Math.min(50, Math.max(1, count));
+    $('static-fwd-count').value = count;
+    rule.forward = {
+      source: $('static-fwd-source').value.trim(),
+      search: $('static-fwd-search').value.trim(),
+      count,
+      title: $('static-fwd-title').value.trim(),
+      note: $('static-fwd-note').value.trim(),
+    };
+    if (!rule.forward.source && !rule.forward.search) {
+      $('static-error').textContent = '合并转发至少要填「来源会话 ID」或「筛选关键词」其中一个';
+      return;
+    }
   }
 
   const res = await call('save_rules', { rules: app.rules.concat([rule]) });
@@ -664,6 +696,11 @@ $('static-form').addEventListener('submit', async (event) => {
   $('static-link-desc').value = '';
   $('static-link-thumb').value = '';
   $('static-card-id').value = '';
+  $('static-fwd-source').value = '';
+  $('static-fwd-search').value = '';
+  $('static-fwd-count').value = '5';
+  $('static-fwd-title').value = '';
+  $('static-fwd-note').value = '';
   $('static-pick-hint').textContent = '';
   refreshOverview();
 });
@@ -726,6 +763,7 @@ $('api-form').addEventListener('submit', async (event) => {
     media: { source: '' },
     link: defaultLink(),
     card: { contactId: '' },
+    forward: defaultForward(),
     api: {
       url,
       method: $('api-method').value,

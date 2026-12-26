@@ -1,5 +1,5 @@
 //! 回复规则：数据结构、匹配、模板渲染、接口结果解析与本地 JSON 持久化。
-//! 规则动作分两种：static（固定回复：文本/图片（可多条）/链接卡片/名片）/ api（调用 HTTP 接口并把返回值作为回复）。
+//! 规则动作分两种：static（固定回复：文本/图片（可多条）/链接卡片/名片/合并转发）/ api（调用 HTTP 接口并把返回值作为回复）。
 
 use std::path::Path;
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -100,6 +100,27 @@ pub struct CardReply {
     pub contact_id: String,
 }
 
+/// 合并转发（聊天记录卡片 / 折叠消息）：把机器人本地已保存的多条消息打包成一张卡片转发。
+#[derive(Serialize, Deserialize, Clone, Debug, Default)]
+#[serde(rename_all = "camelCase")]
+pub struct ForwardReply {
+    /// 来源会话 ID（如 123456@chatroom）；留空则在全部会话里按关键词搜索
+    #[serde(default)]
+    pub source: String,
+    /// 筛选关键词（消息文本包含它才算）；留空则取来源会话最近的消息
+    #[serde(default)]
+    pub search: String,
+    /// 最多打包多少条（1~50，默认 5）
+    #[serde(default)]
+    pub count: u32,
+    /// 聊天记录卡片的标题（可选，留空用微信默认标题）
+    #[serde(default)]
+    pub title: String,
+    /// 转发后附加的末尾留言（可选）
+    #[serde(default)]
+    pub note: String,
+}
+
 #[derive(Serialize, Deserialize, Clone, Debug)]
 pub struct Rule {
     #[serde(default)]
@@ -114,7 +135,7 @@ pub struct Rule {
     pub match_mode: String,
     #[serde(default)]
     pub keywords: Vec<String>,
-    /// 固定回复类型：text 文本 / image 图片（可多条）/ link 链接 / card 名片
+    /// 固定回复类型：text 文本 / image 图片（可多条）/ link 链接 / card 名片 / forward 合并转发（折叠消息）
     #[serde(rename = "replyType", alias = "reply_type", default)]
     pub reply_type: String,
     /// 文本回复内容（replyType = text 时使用），支持 {keyword} {text} {sender} {group} 占位符
@@ -129,6 +150,9 @@ pub struct Rule {
     /// 名片回复（replyType = card 时使用）
     #[serde(default)]
     pub card: CardReply,
+    /// 合并转发（replyType = forward 时使用）
+    #[serde(default)]
+    pub forward: ForwardReply,
     /// 接口配置（action = api 时使用）
     #[serde(default)]
     pub api: ApiConfig,
@@ -171,6 +195,7 @@ pub fn reply_type_label(kind: &str) -> &'static str {
         "image" => "图片",
         "link" => "链接",
         "card" => "名片",
+        "forward" => "合并转发",
         _ => "文本",
     }
 }
@@ -255,6 +280,22 @@ impl Rule {
                     if self.card.contact_id.is_empty() {
                         return Err(format!(
                             "第 {} 条规则：请填写要分享的联系人 ID（填 self 表示自己）",
+                            index + 1
+                        ));
+                    }
+                }
+                "forward" => {
+                    self.forward.source = self.forward.source.trim().to_string();
+                    self.forward.search = self.forward.search.trim().to_string();
+                    self.forward.title = self.forward.title.trim().to_string();
+                    self.forward.note = self.forward.note.trim().to_string();
+                    if self.forward.count == 0 {
+                        self.forward.count = 5;
+                    }
+                    self.forward.count = self.forward.count.clamp(1, 50);
+                    if self.forward.source.is_empty() && self.forward.search.is_empty() {
+                        return Err(format!(
+                            "第 {} 条规则：合并转发至少要填「来源会话 ID」或「筛选关键词」其中一个",
                             index + 1
                         ));
                     }
@@ -439,6 +480,7 @@ mod tests {
             media: MediaReply::default(),
             link: LinkReply::default(),
             card: CardReply::default(),
+            forward: ForwardReply::default(),
             api: ApiConfig::default(),
             builtin: false,
             title: String::new(),
@@ -563,6 +605,19 @@ mod tests {
         card.card.contact_id = " self ".to_string();
         let ok = card.normalized(0).unwrap();
         assert_eq!(ok.card.contact_id, "self");
+    }
+
+    #[test]
+    fn normalize_forward_rules() {
+        let mut f = base_rule("static");
+        f.reply_type = "forward".to_string();
+        // 来源会话和筛选关键词都为空 → 报错
+        assert!(f.clone().normalized(0).is_err());
+        f.forward.search = " 资料 ".to_string();
+        f.forward.count = 0;
+        let ok = f.normalized(0).unwrap();
+        assert_eq!(ok.forward.search, "资料");
+        assert_eq!(ok.forward.count, 5);
     }
 
     #[test]

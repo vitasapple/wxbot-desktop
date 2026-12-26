@@ -1,7 +1,7 @@
 //! 内置关键词任务表：随应用一起发布的默认任务，首次启动自动启用，
 //! 机器人一开就会自动回复表里的所有关键词。用户可在「任务表」页开关、重置。
 
-use crate::rules::{ApiConfig, CardReply, LinkReply, MediaReply, Rule};
+use crate::rules::{ApiConfig, CardReply, ForwardReply, LinkReply, MediaReply, Rule};
 
 pub const BUILTIN_PREFIX: &str = "builtin-";
 
@@ -23,6 +23,7 @@ fn task(
         media: MediaReply::default(),
         link: LinkReply::default(),
         card: CardReply::default(),
+        forward: ForwardReply::default(),
         api: ApiConfig::default(),
         builtin: true,
         title: title.to_string(),
@@ -166,6 +167,7 @@ mod tests {
             media: MediaReply::default(),
             link: LinkReply::default(),
             card: CardReply::default(),
+            forward: ForwardReply::default(),
             api: ApiConfig::default(),
             builtin: false,
             title: String::new(),

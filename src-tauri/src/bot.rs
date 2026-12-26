@@ -1,5 +1,5 @@
 //! 机器人主循环：消费 daemon 的 SSE 事件流（message.committed），
-//! 拉取消息 → 匹配规则 → 生成回复（文本 / 图片（可多条）/ 链接 / 名片）→ 调用 daemon 发送。
+//! 拉取消息 → 匹配规则 → 生成回复（文本 / 图片（可多条）/ 链接 / 名片 / 合并转发）→ 调用 daemon 发送。
 
 use std::path::Path;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -179,7 +179,7 @@ async fn handle_block(
 // 回复内容（发送计划）
 // ---------------------------------------------------------------------------
 
-/// 一条要发出去的回复：文本 / 链接卡片 / 名片 / 图片（可多条）。
+/// 一条要发出去的回复：文本 / 链接卡片 / 名片 / 图片（可多条）/ 合并转发（聊天记录卡片）。
 #[derive(Clone, Debug, PartialEq)]
 pub enum Outgoing {
     Text(String),
@@ -197,6 +197,19 @@ pub enum Outgoing {
         kind: String,
         /// 每条一个来源：本地文件路径或 http(s) 链接
         sources: Vec<String>,
+    },
+    /// 合并转发：把本地已保存的多条消息打包成一张聊天记录卡片（微信里折叠成一条）
+    Forward {
+        /// 来源会话 ID（留空=全账号按关键词搜索）
+        source: String,
+        /// 筛选关键词（留空=取来源会话最近的消息）
+        search: String,
+        /// 最多打包几条
+        count: usize,
+        /// 卡片标题（留空用微信默认标题）
+        title: String,
+        /// 末尾留言（可选）
+        note: String,
     },
 }
 
@@ -241,6 +254,25 @@ fn plan_static(rule: &Rule, ctx: &RenderCtx<'_>) -> Option<Outgoing> {
             } else {
                 Some(Outgoing::Card { contact_id })
             }
+        }
+        "forward" => {
+            let source = render_template(rule.forward.source.trim(), ctx).trim().to_string();
+            let search = render_template(rule.forward.search.trim(), ctx).trim().to_string();
+            if source.is_empty() && search.is_empty() {
+                return None;
+            }
+            let count = if rule.forward.count == 0 {
+                5
+            } else {
+                rule.forward.count.clamp(1, 50) as usize
+            };
+            Some(Outgoing::Forward {
+                source,
+                search,
+                count,
+                title: render_template(rule.forward.title.trim(), ctx).trim().to_string(),
+                note: render_template(rule.forward.note.trim(), ctx).trim().to_string(),
+            })
         }
         _ => {
             let rendered = render_template(rule.reply.trim(), ctx).trim().to_string();
@@ -351,6 +383,28 @@ fn outgoing_from_value(v: &Value) -> Option<Outgoing> {
                         Some(Outgoing::Card { contact_id })
                     }
                 }
+                "forward" | "chat_history" | "combine" => {
+                    let mut source = s("source");
+                    if source.is_empty() {
+                        source = s("threadId");
+                    }
+                    let search = s("search");
+                    if source.is_empty() && search.is_empty() {
+                        return None;
+                    }
+                    let count = v
+                        .get("count")
+                        .and_then(|x| x.as_u64())
+                        .unwrap_or(5)
+                        .clamp(1, 50) as usize;
+                    Some(Outgoing::Forward {
+                        source,
+                        search,
+                        count,
+                        title: s("title"),
+                        note: s("note"),
+                    })
+                }
                 "text" => {
                     let mut t = s("text");
                     if t.is_empty() {
@@ -381,6 +435,13 @@ fn brief_of(out: &Outgoing) -> String {
                 format!("{label} × {}（{first} 等）", sources.len())
             } else {
                 format!("{label} {first}")
+            }
+        }
+        Outgoing::Forward { count, title, .. } => {
+            if title.is_empty() {
+                format!("合并转发（最多 {count} 条）")
+            } else {
+                format!("合并转发「{title}」（最多 {count} 条）")
             }
         }
     }
@@ -493,6 +554,13 @@ async fn process_message(app: &AppHandle, daemon: &Daemon, account: &str, mid: &
     let Some(reply) = reply else {
         return;
     };
+
+    if let Outgoing::Forward { count, .. } = &reply {
+        log(
+            app,
+            format!("命中关键词「{keyword}」→ 正在打包合并转发（最多 {count} 条），请稍候…"),
+        );
+    }
 
     if let Outgoing::Media { sources, .. } = &reply {
         if sources.len() > 1 {
@@ -609,6 +677,177 @@ async fn send_outgoing(
                 Err(errors.join("；"))
             }
         }
+        Outgoing::Forward {
+            source,
+            search,
+            count,
+            title,
+            note,
+        } => {
+            let ids = collect_forward_ids(daemon, account, source, search, *count).await?;
+            if ids.is_empty() {
+                let where_from = if source.is_empty() {
+                    format!("全部会话里包含「{search}」的")
+                } else {
+                    format!("会话 {source} 里符合条件的")
+                };
+                return Err(format!(
+                    "没有找到可以合并转发的消息（{where_from}最近消息）；请确认机器人登录的微信号已同步到这些消息"
+                ));
+            }
+            let mut body = serde_json::Map::new();
+            body.insert("destination".to_string(), json!(thread));
+            body.insert("messageIds".to_string(), json!(ids));
+            body.insert("mode".to_string(), json!("combine"));
+            if !title.is_empty() {
+                body.insert("title".to_string(), json!(title));
+            }
+            if !note.is_empty() {
+                body.insert("note".to_string(), json!(note));
+            }
+            if !source.is_empty() {
+                body.insert("sourceThreadId".to_string(), json!(source));
+            }
+            let resp = daemon
+                .post_json(
+                    &format!("/v1/accounts/{}/forwards", enc(account)),
+                    &Value::Object(body),
+                    Some(idem.as_str()),
+                )
+                .await?;
+            if let Some(op_id) = resp.get("id").and_then(|v| v.as_str()) {
+                if !op_id.is_empty() {
+                    wait_account_operation(daemon, account, op_id).await?;
+                }
+            }
+            Ok(())
+        }
+    }
+}
+
+// ---------------------------------------------------------------------------
+// 合并转发（折叠消息）
+// ---------------------------------------------------------------------------
+
+/// 从机器人本地消息库里挑出最近 `count` 条可以合并转发的消息，按时间先后返回消息 ID。
+async fn collect_forward_ids(
+    daemon: &Daemon,
+    account: &str,
+    source: &str,
+    search: &str,
+    count: usize,
+) -> Result<Vec<String>, String> {
+    let limit = (count * 4 + 20).clamp(20, 200);
+    let mut query = vec![format!("limit={limit}")];
+    if !search.is_empty() {
+        query.push(format!("search={}", enc(search)));
+    }
+    let path = if source.is_empty() {
+        // 全部会话里按关键词搜索已保存的消息
+        format!("/v1/accounts/{}/messages?{}", enc(account), query.join("&"))
+    } else {
+        format!(
+            "/v1/accounts/{}/threads/{}/messages?{}",
+            enc(account),
+            enc(source),
+            query.join("&")
+        )
+    };
+    let resp = daemon.get_json(&path).await?;
+    let items = resp
+        .get("items")
+        .and_then(|v| v.as_array())
+        .cloned()
+        .unwrap_or_default();
+    Ok(pick_forward_ids(&items, count))
+}
+
+/// 单条消息能否参与「合并转发」：跳过已撤回、语音、名片、转账、系统通知等不能合并的类型。
+fn usable_forward_message(m: &Value) -> bool {
+    // 已撤回的消息（recall 非空）不能转发
+    if !m.get("recall").map(|v| v.is_null()).unwrap_or(true) {
+        return false;
+    }
+    let msg_type = m.get("type").and_then(|v| v.as_i64()).unwrap_or(0);
+    match msg_type {
+        // 文本 / 图片 / 视频 / 表情 / 位置
+        1 | 3 | 43 | 47 | 48 => true,
+        // 应用消息：链接 5 / 文件 6 / 聊天记录 19 / 小程序 33、36 / 视频号 51 / 引用回复 57
+        49 => matches!(
+            m.get("appMessageType").and_then(|v| v.as_i64()).unwrap_or(0),
+            5 | 6 | 19 | 33 | 36 | 51 | 57
+        ),
+        _ => false,
+    }
+}
+
+/// 接口按「最新在前」返回，这里过滤后取最近的 `count` 条，再反转成时间先后顺序。
+fn pick_forward_ids(items: &[Value], count: usize) -> Vec<String> {
+    let mut ids: Vec<String> = Vec::new();
+    for item in items {
+        if !usable_forward_message(item) {
+            continue;
+        }
+        let Some(id) = item.get("id").and_then(|v| v.as_str()) else {
+            continue;
+        };
+        if id.is_empty() || ids.iter().any(|x| x == id) {
+            continue;
+        }
+        ids.push(id.to_string());
+        if ids.len() >= count {
+            break;
+        }
+    }
+    ids.reverse();
+    ids
+}
+
+/// 轮询转发操作直到成功或失败。
+async fn wait_account_operation(daemon: &Daemon, account: &str, op_id: &str) -> Result<(), String> {
+    let path = format!(
+        "/v1/accounts/{}/account-operations/{}",
+        enc(account),
+        enc(op_id)
+    );
+    for _ in 0..60 {
+        tokio::time::sleep(Duration::from_millis(1000)).await;
+        let op = daemon.get_json(&path).await?;
+        let state = op.get("state").and_then(|v| v.as_str()).unwrap_or("");
+        match state {
+            "succeeded" => return Ok(()),
+            "failed" | "cancelled" | "needs_review" => {
+                let detail = describe_operation_failure(op.get("result"));
+                return Err(format!("合并转发失败（{state}{detail}）"));
+            }
+            _ => continue,
+        }
+    }
+    Err("合并转发超时：后台还在处理这条消息".to_string())
+}
+
+fn describe_operation_failure(result: Option<&Value>) -> String {
+    let Some(r) = result else {
+        return String::new();
+    };
+    let text = if let Some(s) = r.as_str() {
+        s.to_string()
+    } else if let Some(s) = r
+        .get("error")
+        .or_else(|| r.get("message"))
+        .or_else(|| r.get("reason"))
+        .and_then(|v| v.as_str())
+    {
+        s.to_string()
+    } else if r.is_null() || r.as_object().map(|o| o.is_empty()).unwrap_or(false) {
+        String::new()
+    } else {
+        r.to_string()
+    };
+    if text.is_empty() {
+        String::new()
+    } else {
+        format!("：{}", text.chars().take(120).collect::<String>())
     }
 }
 
@@ -892,6 +1131,17 @@ mod tests {
         assert_eq!(outgoing_from_value(&video), None);
         let voice = json!({"type":"voice","url":"https://x.com/a.mp3"});
         assert_eq!(outgoing_from_value(&voice), None);
+        let fwd = json!({"type":"forward","source":"123@chatroom","count":10,"title":"资料合集"});
+        assert_eq!(
+            outgoing_from_value(&fwd),
+            Some(Outgoing::Forward {
+                source: "123@chatroom".to_string(),
+                search: String::new(),
+                count: 10,
+                title: "资料合集".to_string(),
+                note: String::new()
+            })
+        );
         // 没带 type 的对象：把 JSON 文本当回复
         let plain = json!({"data":{"text":"hi"}});
         assert_eq!(
@@ -915,6 +1165,62 @@ mod tests {
     }
 
     #[test]
+    fn pick_forward_ids_filters_and_orders() {
+        // 接口按最新在前返回
+        let items = vec![
+            json!({"id":"m4","type":49,"appMessageType":5}),
+            json!({"id":"m3","type":1,"body":"第三条"}),
+            json!({"id":"m2","type":34}),                        // 语音：跳过
+            json!({"id":"m1","type":1,"body":"第一条"}),
+            json!({"id":"m0","type":1,"recall":{"by":"x"}}),     // 已撤回：跳过
+            json!({"id":"m5","type":42}),                        // 名片：不能合并
+            json!({"id":"m6","type":49,"appMessageType":2000}),  // 转账：跳过
+        ];
+        assert_eq!(
+            pick_forward_ids(&items, 3),
+            vec!["m1".to_string(), "m3".to_string(), "m4".to_string()]
+        );
+        assert_eq!(pick_forward_ids(&items, 10).len(), 3);
+    }
+
+    #[test]
+    fn plan_static_forward() {
+        let rule = Rule {
+            id: "r2".to_string(),
+            enabled: true,
+            action: "static".to_string(),
+            match_mode: "contains".to_string(),
+            keywords: vec!["资料".to_string()],
+            reply_type: "forward".to_string(),
+            reply: String::new(),
+            media: Default::default(),
+            link: Default::default(),
+            card: Default::default(),
+            forward: crate::rules::ForwardReply {
+                source: "".to_string(),
+                search: "教程".to_string(),
+                count: 8,
+                title: "资料".to_string(),
+                note: "".to_string(),
+            },
+            api: Default::default(),
+            builtin: false,
+            title: String::new(),
+        };
+        let ctx = RenderCtx { keyword: "资料", text: "资料", sender: "s", group: "g" };
+        assert_eq!(
+            plan_static(&rule, &ctx),
+            Some(Outgoing::Forward {
+                source: String::new(),
+                search: "教程".to_string(),
+                count: 8,
+                title: "资料".to_string(),
+                note: String::new()
+            })
+        );
+    }
+
+    #[test]
     fn plan_static_multi_images() {
         let rule = Rule {
             id: "r1".to_string(),
@@ -929,6 +1235,7 @@ mod tests {
             },
             link: Default::default(),
             card: Default::default(),
+            forward: Default::default(),
             api: Default::default(),
             builtin: false,
             title: String::new(),

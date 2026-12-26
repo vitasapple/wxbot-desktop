@@ -60,30 +60,31 @@ jobs:
         shell: pwsh
         run: |
           New-Item -ItemType Directory -Force -Path dist | Out-Null
-          Copy-Item "src-tauri/target/release/bundle/nsis/wxbot_0.4.0_x64-setup.exe" "dist/wxbot_0.4.0.exe"
-          Get-Item "dist/wxbot_0.4.0.exe" | Select-Object Name, Length
+          Copy-Item "src-tauri/target/release/bundle/nsis/wxbot_0.5.0_x64-setup.exe" "dist/wxbot_0.5.0.exe"
+          Get-Item "dist/wxbot_0.5.0.exe" | Select-Object Name, Length
 
       - name: Upload installer artifact
         uses: actions/upload-artifact@v4
         with:
           name: wxbot-windows-installer
-          path: dist/wxbot_0.4.0.exe
+          path: dist/wxbot_0.5.0.exe
           if-no-files-found: error
 
       - name: Attach files to GitHub Release
         uses: softprops/action-gh-release@v2
         with:
-          tag_name: v0.4.0
-          name: wxbot v0.4.0（精简安装包 + 内置使用教程）
+          tag_name: v0.5.0
+          name: wxbot v0.5.0（新增合并转发 / 折叠消息 + 修复覆盖安装失败）
           body: |
             ## 下载
 
-            只需下载 **`wxbot_0.4.0.exe`** 这一个文件，双击安装即可（安装包已内置后台程序 wx.exe，不需要再下别的文件）。
+            只需下载 **`wxbot_0.5.0.exe`** 这一个文件，双击安装即可（安装包已内置后台程序 wx.exe，不需要再下别的文件）。
 
-            ## 第四版改动
+            ## 第五版改动
 
-            - 精简：移除语音 / 视频回复（之前内置的 FFmpeg / FFprobe 不再打包），安装包从 121MB 降回约 25MB
-            - 保留全部固定回复类型：文本 / 图片（支持一次发多条）/ 链接卡片 / 微信名片，以及接口回复、内置关键词任务表
-            - 左侧新增「📖 教程」页：内置快速上手、各页面说明、回复类型与占位符、接口返回格式、常见问题
+            - 新增固定回复类型「📨 合并转发（折叠消息）」：把机器人账号在来源会话里收到 / 发出的多条消息，打包成一张「聊天记录」卡片转发到群里（点开就是完整多条，可填来源会话 ID、筛选关键词、条数、卡片标题、末尾留言）
+            - 接口返回也支持 `{"type":"forward","source":"...","search":"...","count":5,"title":"..."}`
+            - 修复覆盖安装失败：安装前自动结束正在运行的旧版 wxbot / wx 后台服务（之前会报 `Error opening file for writing: ...\AppData\Local\wxbot\wx.exe`）
+            - 教程页补充合并转发的用法和注意事项
           files: |
-            dist/wxbot_0.4.0.exe
+            dist/wxbot_0.5.0.exe

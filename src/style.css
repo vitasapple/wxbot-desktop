@@ -374,6 +374,10 @@ input.num { width: 76px; flex: none; text-align: center; }
 .type-chip.video { background: #e6dbfb; }
 .type-chip.link { background: #cdeee6; }
 .type-chip.card { background: var(--pink); }
+.type-chip.forward {
+  background: #d9e8ff;
+  color: #2b4c7e;
+}
 .type-chip.api { background: var(--pink); }
 .badge-builtin {
   display: inline-block;
