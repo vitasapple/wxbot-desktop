@@ -297,17 +297,17 @@ pub fn match_feature(store: &FeatureStore, text: &str) -> Option<FeatureHit> {
         }
     }
     if store.is_on("checkin") {
-        if matches!(t, "签到", "打卡", "我要签到", "今日签到") {
+        if ["签到", "打卡", "我要签到", "今日签到"].contains(&t) {
             return hit("checkin", "每日签到", FeatureRequest::Checkin);
         }
-        if matches!(t, "签到排行", "签到排行榜", "签到榜", "打卡排行", "打卡排行榜") {
+        if ["签到排行", "签到排行榜", "签到榜", "打卡排行", "打卡排行榜"].contains(&t) {
             return hit("checkin", "签到排行", FeatureRequest::CheckinRank);
         }
     }
-    if store.is_on("fortune") && matches!(t, "运势", "今日运势", "今天运势", "抽签", "求签", "今日签") {
+    if store.is_on("fortune") && ["运势", "今日运势", "今天运势", "抽签", "求签", "今日签"].contains(&t) {
         return hit("fortune", "今日运势", FeatureRequest::Fortune);
     }
-    if store.is_on("compliment") && matches!(t, "夸我", "夸夸我", "夸夸", "彩虹屁", "夸一下我") {
+    if store.is_on("compliment") && ["夸我", "夸夸我", "夸夸", "彩虹屁", "夸一下我"].contains(&t) {
         return hit("compliment", "夸夸", FeatureRequest::Compliment);
     }
     if store.is_on("answer") {
@@ -326,16 +326,16 @@ pub fn match_feature(store: &FeatureStore, text: &str) -> Option<FeatureHit> {
             return hit("choose", "今天吃啥", FeatureRequest::Eat);
         }
     }
-    if store.is_on("joke") && matches!(t, "冷笑话", "讲个笑话", "笑话", "来个冷笑话", "来个笑话") {
+    if store.is_on("joke") && ["冷笑话", "讲个笑话", "笑话", "来个冷笑话", "来个笑话"].contains(&t) {
         return hit("joke", "冷笑话", FeatureRequest::Joke);
     }
-    if store.is_on("hitokoto") && matches!(t, "一言", "金句", "来句金句", "随机一言", "语录", "来句语录") {
+    if store.is_on("hitokoto") && ["一言", "金句", "来句金句", "随机一言", "语录", "来句语录"].contains(&t) {
         return hit("hitokoto", "一言金句", FeatureRequest::Hitokoto);
     }
-    if store.is_on("cat") && matches!(t, "猫猫", "来只猫", "吸猫", "猫猫图", "随机猫猫", "来张猫猫图") {
+    if store.is_on("cat") && ["猫猫", "来只猫", "吸猫", "猫猫图", "随机猫猫", "来张猫猫图"].contains(&t) {
         return hit("cat", "随机猫猫图", FeatureRequest::Cat);
     }
-    if store.is_on("dog") && matches!(t, "狗狗", "来只狗", "撸狗", "狗狗图", "随机狗狗", "来张狗狗图") {
+    if store.is_on("dog") && ["狗狗", "来只狗", "撸狗", "狗狗图", "随机狗狗", "来张狗狗图"].contains(&t) {
         return hit("dog", "随机狗狗图", FeatureRequest::Dog);
     }
     None
