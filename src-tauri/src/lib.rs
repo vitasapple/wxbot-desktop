@@ -156,6 +156,17 @@ fn locate_wx_exe() -> Option<PathBuf> {
             if candidate.exists() {
                 return Some(candidate);
             }
+            // Tauri 打包 sidecar 时可能保留目标三元组后缀（wx-x86_64-pc-windows-msvc.exe），
+            // 这里直接扫描同目录下所有 wx*.exe（排除主程序 wxbot.exe）。
+            if let Ok(entries) = std::fs::read_dir(dir) {
+                for entry in entries.flatten() {
+                    let path = entry.path();
+                    let name = entry.file_name().to_string_lossy().to_lowercase();
+                    if name.starts_with("wx") && name.ends_with(".exe") && !name.starts_with("wxbot") {
+                        return Some(path);
+                    }
+                }
+            }
             let candidate = dir.join("binaries").join(&sidecar_name);
             if candidate.exists() {
                 return Some(candidate);

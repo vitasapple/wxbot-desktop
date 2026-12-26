@@ -39,13 +39,35 @@ jobs:
       - name: Build Tauri app
         run: npx tauri build
 
+      - name: Verify wx.exe sidecar is bundled into installer
+        shell: pwsh
+        run: |
+          $nsisDir = "src-tauri/target/release/nsis"
+          if (Test-Path $nsisDir) {
+            Write-Host "NSIS staging files:"
+            Get-ChildItem -Recurse $nsisDir -File | ForEach-Object { Write-Host $_.FullName }
+            $nsi = Get-ChildItem -Recurse $nsisDir -Filter *.nsi | Select-Object -First 1
+            if ($nsi) {
+              Write-Host "NSIS script entries mentioning wx:"
+              Select-String -Path $nsi.FullName -Pattern "wx" | ForEach-Object { Write-Host $_.Line }
+            }
+          } else {
+            Write-Host "NSIS staging dir not found, listing bundle dir:"
+            Get-ChildItem -Recurse src-tauri/target/release/bundle -File | ForEach-Object { Write-Host $_.FullName }
+          }
+
+      - name: Prepare single release installer
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force -Path dist | Out-Null
+          Copy-Item "src-tauri/target/release/bundle/nsis/wxbot_0.2.0_x64-setup.exe" "dist/wxbot_0.2.0.exe"
+          Get-Item "dist/wxbot_0.2.0.exe" | Select-Object Name, Length
+
       - name: Upload installer artifact
         uses: actions/upload-artifact@v4
         with:
           name: wxbot-windows-installer
-          path: |
-            src-tauri/target/release/bundle/nsis/*.exe
-            src-tauri/target/release/wxbot.exe
+          path: dist/wxbot_0.2.0.exe
           if-no-files-found: error
 
       - name: Attach files to GitHub Release
@@ -61,5 +83,4 @@ jobs:
             - 新增「接口回复」规则：命中关键词后调用 HTTP 接口，取 JSON 字段或整段响应作为回复（支持 GET/POST、占位符 {keyword} {text} {sender} {group}、超时、失败兜底）
             - 新增「设置」：每群回复冷却秒数、仅回复群聊开关
           files: |
-            src-tauri/target/release/bundle/nsis/wxbot_0.2.0_x64-setup.exe
-            src-tauri/target/release/wxbot.exe
+            dist/wxbot_0.2.0.exe

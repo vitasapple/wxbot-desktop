@@ -83,8 +83,8 @@ npx tauri build
 ```
 
 推送到 `main` 分支或手动触发后，GitHub Actions（`.github/workflows/build.yml`）会自动构建并：
-- 上传 artifact `wxbot-windows-installer`（安装包 + 免安装 `wxbot.exe`）
-- 把 `wxbot_0.2.0_x64-setup.exe` 和 `wxbot.exe` 挂到 Release `v0.2.0`
+- 上传 artifact `wxbot-windows-installer`（单个安装包 `wxbot_0.2.0.exe`，已内置 `wx.exe` 后台程序）
+- 把 `wxbot_0.2.0.exe` 挂到 Release `v0.2.0`（只需下载这一个文件）
 
 ## 目录结构
 
