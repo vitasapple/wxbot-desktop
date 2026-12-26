@@ -1,7 +1,7 @@
 {
   "name": "wxbot-desktop",
   "private": true,
-  "version": "0.9.0",
+  "version": "0.9.1",
   "description": "微信群关键词自动回复桌面客户端（Tauri + Rust）",
   "scripts": {
     "tauri": "tauri",

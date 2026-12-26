@@ -3,7 +3,7 @@
 微信群关键词自动回复工具，基于 **Tauri v2 + Rust**，只支持 Windows。
 底层复用开源项目 [agent-wechat](https://github.com/thisnick/agent-wechat) 的 `wx.exe`（微信协议 daemon，MIT 协议）：客户端启动时会自动在后台拉起它，通过本地 HTTP API（127.0.0.1:6174）完成登录、收消息、发消息。
 
-## 界面（v0.9.0）
+## 界面（v0.9.1）
 
 动森风左右布局，默认窗口 880×600（可拉伸）：
 
@@ -25,7 +25,7 @@
 >
 > v0.6.0 起合并转发（折叠消息）改为「私聊引用卡片 + `存%名称` 保存素材 → 群里发关键词原样转发」，不再需要填会话 ID / 消息 ID；原来的「按来源会话 / 关键词自动打包」模式已移除。
 >
-> v0.9.0 起：**天气接入和风天气（QWeather）**。在「设置 → 天气数据源」选择并填好和风控制台的 API Host（形如 `abc123xyz.re.qweatherapi.com`）和 API Key 后，天气查询会自动改用和风天气（国内城市、县级市更准）；不填则继续用免费免 Key 的 Open-Meteo。同时天气支持查未来：默认查**今天**，也可以发「明天泉州天气」「后天晋江天气」「周六泉州天气」「12月28日泉州天气」「12-28 厦门天气」等，最多未来 15 天。
+> v0.9.1 起：**天气接入和风天气（QWeather）且开箱即用**。Release 安装包在构建时通过 GitHub Actions Secrets（`QWEATHER_API_HOST` / `QWEATHER_API_KEY`）预置和风凭据（仓库代码里不写死密钥），装好直接发「晋江天气」就走和风；也可以在「设置 → 天气数据源」里改成自己的和风凭据或切回免费免 Key 的 Open-Meteo。同时天气支持查未来：默认查**今天**，也可以发「明天泉州天气」「后天晋江天气」「周六泉州天气」「12月28日泉州天气」「12-28 厦门天气」等，最多未来 15 天。
 >
 > v0.8.1 起：修复天气查询对国内县级市 / 部分地级市提示「没找到城市」的问题（例如发送「晋江天气」）。Open-Meteo 自带城市库来自 GeoNames，缺少晋江、泉州等城市；现在查不到时会自动改用 OpenStreetMap 的 Photon 城市库兜底，并优先选「市」级行政区（不会把同名河流 / 村子当城市）。
 >
@@ -201,8 +201,8 @@ npx tauri build
 
 推送到 `main` 分支或手动触发后，GitHub Actions（`.github/workflows/build.yml`）会自动构建并：
 - 跑一遍 Rust 单元测试（`cargo test --lib`）
-- 上传 artifact `wxbot-windows-installer`（单个安装包 `wxbot_0.9.0.exe`，已内置 `wx.exe`）
-- 把 `wxbot_0.9.0.exe` 挂到 Release `v0.9.0`（只需下载这一个文件）
+- 上传 artifact `wxbot-windows-installer`（单个安装包 `wxbot_0.9.1.exe`，已内置 `wx.exe`）
+- 把 `wxbot_0.9.1.exe` 挂到 Release `v0.9.1`（只需下载这一个文件）
 
 ## 目录结构
 
