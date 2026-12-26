@@ -190,13 +190,6 @@ fn spawn_daemon() -> Result<(), String> {
     cmd.arg("serve");
     if let Some(dir) = exe.parent() {
         let _ = cmd.current_dir(dir);
-        // 把内置 ffmpeg / ffprobe 所在目录放到 PATH 最前面，发送语音、视频时的转码要用
-        let old_path = std::env::var_os("PATH").unwrap_or_default();
-        let mut paths = vec![dir.to_path_buf()];
-        paths.extend(std::env::split_paths(&old_path));
-        if let Ok(joined) = std::env::join_paths(paths) {
-            cmd.env("PATH", joined);
-        }
     }
     cmd.stdin(std::process::Stdio::null())
         .stdout(std::process::Stdio::null())

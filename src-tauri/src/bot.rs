@@ -1,5 +1,5 @@
 //! 机器人主循环：消费 daemon 的 SSE 事件流（message.committed），
-//! 拉取消息 → 匹配规则 → 生成回复（文本 / 图片 / 链接 / 名片 / 语音 / 视频）→ 调用 daemon 发送。
+//! 拉取消息 → 匹配规则 → 生成回复（文本 / 图片（可多条）/ 链接 / 名片）→ 调用 daemon 发送。
 
 use std::path::Path;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -179,7 +179,7 @@ async fn handle_block(
 // 回复内容（发送计划）
 // ---------------------------------------------------------------------------
 
-/// 一条要发出去的回复：文本 / 链接卡片 / 名片 / 媒体（图片可多条）。
+/// 一条要发出去的回复：文本 / 链接卡片 / 名片 / 图片（可多条）。
 #[derive(Clone, Debug, PartialEq)]
 pub enum Outgoing {
     Text(String),
@@ -193,7 +193,7 @@ pub enum Outgoing {
         contact_id: String,
     },
     Media {
-        /// image / voice / video
+        /// 目前只发图片：image
         kind: String,
         /// 每条一个来源：本地文件路径或 http(s) 链接
         sources: Vec<String>,
@@ -205,7 +205,7 @@ fn plan_static(rule: &Rule, ctx: &RenderCtx<'_>) -> Option<Outgoing> {
     let rt = rule.reply_type.trim();
     let rt = if rt.is_empty() { "text" } else { rt };
     match rt {
-        "image" | "voice" | "video" => {
+        "image" => {
             let rendered = render_template(rule.media.source.trim(), ctx);
             let sources: Vec<String> = rendered
                 .lines()
@@ -256,8 +256,7 @@ fn plan_static(rule: &Rule, ctx: &RenderCtx<'_>) -> Option<Outgoing> {
 /// 把接口返回的 JSON 值解析成回复内容：
 /// - 字符串/数字等 → 文本回复；
 /// - 对象带 `type` 字段 → 按类型回复：
-///   `{"type":"image","url":"..."}`、`{"type":"image","urls":["...","..."]}`、
-///   `{"type":"voice","url":"..."}`、`{"type":"video","url":"..."}`、
+///   `{"type":"image","url":"..."}`、`{"type":"image","urls":["...","..."]}`（多张图）、
 ///   `{"type":"link","url":"...","title":"...","description":"...","thumbnailUrl":"..."}`、
 ///   `{"type":"card","contactId":"self"}`、`{"type":"text","text":"..."}`
 /// - 其他对象/数组 → 把 JSON 文本当回复。
@@ -289,7 +288,9 @@ fn outgoing_from_value(v: &Value) -> Option<Outgoing> {
             }
             .to_lowercase();
             match kind.as_str() {
-                "image" | "voice" | "video" => {
+                // v0.4.0 起不再支持语音 / 视频回复
+                "voice" | "video" => None,
+                "image" => {
                     let mut sources: Vec<String> = Vec::new();
                     if let Some(Value::Array(list)) = v.get("urls").or_else(|| v.get("sources")) {
                         for item in list {
@@ -471,7 +472,7 @@ async fn process_message(app: &AppHandle, daemon: &Daemon, account: &str, mid: &
         group: thread,
     };
 
-    // 生成回复：固定内容（文本/图片/链接/名片/语音/视频）或 调接口
+    // 生成回复：固定内容（文本/图片/链接/名片）或 调接口
     let is_api = rule.action == "api";
     let reply: Option<Outgoing> = if is_api {
         match call_api(&daemon.http, &rule.api, &ctx).await {
@@ -493,13 +494,12 @@ async fn process_message(app: &AppHandle, daemon: &Daemon, account: &str, mid: &
         return;
     };
 
-    if let Outgoing::Media { kind, sources } = &reply {
-        if sources.len() > 1 || kind != "image" {
+    if let Outgoing::Media { sources, .. } = &reply {
+        if sources.len() > 1 {
             log(
                 app,
                 format!(
-                    "命中关键词「{keyword}」→ 正在发送{}（共 {} 条），请稍候…",
-                    reply_type_label(kind),
+                    "命中关键词「{keyword}」→ 正在发送图片（共 {} 条），请稍候…",
                     sources.len()
                 ),
             );
@@ -612,7 +612,7 @@ async fn send_outgoing(
     }
 }
 
-/// 发送一条媒体（图片/语音/视频）：读取本地文件或下载链接 → 上传 → 提交发送 → 轮询发送任务。
+/// 发送一张图片：读取本地文件或下载链接 → 上传 → 提交发送 → 轮询发送任务。
 async fn send_one_media(
     daemon: &Daemon,
     account: &str,
@@ -676,8 +676,8 @@ async fn wait_media_job(daemon: &Daemon, account: &str, job_id: &str) -> Result<
 /// 读取媒体源：http(s) 链接先下载，否则当作本地文件路径读取。返回 (文件名, 字节)。
 async fn load_media_source(http: &reqwest::Client, kind: &str, source: &str) -> Result<(String, Vec<u8>), String> {
     let label = reply_type_label(kind);
-    // 与 daemon 的限制对齐：图片/语音 ≤ 25 MiB，视频 ≤ 512 MiB
-    let limit: usize = if kind == "video" { 512 * 1024 * 1024 } else { 26_214_383 };
+    // 与 daemon 的限制对齐：图片 ≤ 25 MiB
+    let limit: usize = 26_214_383;
 
     if is_http_url(source) {
         let resp = http
@@ -729,12 +729,8 @@ async fn load_media_source(http: &reqwest::Client, kind: &str, source: &str) -> 
     }
 }
 
-fn default_ext(kind: &str) -> &'static str {
-    match kind {
-        "video" => "mp4",
-        "voice" => "mp3",
-        _ => "jpg",
-    }
+fn default_ext(_kind: &str) -> &'static str {
+    "jpg"
 }
 
 /// 从 URL 里取文件名（去掉协议、域名、查询串、锚点）；取不到就按类型给个默认名。
@@ -766,24 +762,8 @@ fn guess_mime(kind: &str, file_name: &str) -> &'static str {
         "gif" => "image/gif",
         "webp" => "image/webp",
         "bmp" => "image/bmp",
-        "mp4" => "video/mp4",
-        "mov" => "video/quicktime",
-        "3gp" => "video/3gpp",
-        "3g2" => "video/3g2",
-        "mj2" => "video/mj2",
-        "mp3" => "audio/mpeg",
-        "wav" => "audio/wav",
-        "m4a" => "audio/mp4",
-        "aac" => "audio/aac",
-        "flac" => "audio/flac",
-        "ogg" | "opus" => "audio/ogg",
-        "webm" => "audio/webm",
-        "caf" => "audio/x-caf",
-        "amr" => "audio/amr",
         _ => match kind {
             "image" => "image/jpeg",
-            "video" => "video/mp4",
-            "voice" => "audio/mpeg",
             _ => "application/octet-stream",
         },
     }
@@ -852,7 +832,12 @@ async fn call_api(http: &reqwest::Client, api: &ApiConfig, ctx: &RenderCtx<'_>) 
     let value: Value = serde_json::from_str(&text).map_err(|e| format!("接口返回不是合法 JSON：{e}"))?;
     let picked = value_at_path(&value, &api.result_path)
         .ok_or_else(|| format!("接口返回里找不到字段「{}」", api.result_path.trim()))?;
-    outgoing_from_value(picked).ok_or_else(|| format!("接口返回的字段「{}」是空值", api.result_path.trim()))
+    outgoing_from_value(picked).ok_or_else(|| {
+        format!(
+            "接口返回的字段「{}」是空值，或是不支持的回复类型（仅支持 text / image / link / card）",
+            api.result_path.trim()
+        )
+    })
 }
 
 #[cfg(test)]
@@ -902,11 +887,11 @@ mod tests {
             outgoing_from_value(&card),
             Some(Outgoing::Card { contact_id: "self".to_string() })
         );
+        // v0.4.0 起不再支持语音/视频
         let video = json!({"type":"video","url":"https://x.com/a.mp4"});
-        assert_eq!(
-            outgoing_from_value(&video),
-            Some(Outgoing::Media { kind: "video".to_string(), sources: vec!["https://x.com/a.mp4".to_string()] })
-        );
+        assert_eq!(outgoing_from_value(&video), None);
+        let voice = json!({"type":"voice","url":"https://x.com/a.mp3"});
+        assert_eq!(outgoing_from_value(&voice), None);
         // 没带 type 的对象：把 JSON 文本当回复
         let plain = json!({"data":{"text":"hi"}});
         assert_eq!(
@@ -918,8 +903,7 @@ mod tests {
     #[test]
     fn mime_and_file_name() {
         assert_eq!(guess_mime("image", "a.JPG"), "image/jpeg");
-        assert_eq!(guess_mime("voice", "note.mp3"), "audio/mpeg");
-        assert_eq!(guess_mime("video", "clip.mov"), "video/quicktime");
+        assert_eq!(guess_mime("image", "b.PNG"), "image/png");
         assert_eq!(guess_mime("image", "noext"), "image/jpeg");
         assert_eq!(
             file_name_from_url("https://x.com/pic/a.png?x=1#y", "image"),
@@ -927,7 +911,7 @@ mod tests {
         );
         assert_eq!(file_name_from_url("https://x.com/pic/", "image"), "image.jpg");
         assert_eq!(file_name_from_url("https://x.com/", "image"), "image.jpg");
-        assert_eq!(file_name_from_url("https://x.com/pic/name", "video"), "name.mp4");
+        assert_eq!(file_name_from_url("https://x.com/pic/name", "image"), "name.jpg");
     }
 
     #[test]

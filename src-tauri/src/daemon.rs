@@ -94,7 +94,7 @@ impl Daemon {
         parse_json(resp, "POST", path).await
     }
 
-    /// 上传图片 / 语音 / 视频等源文件到 daemon，返回 `sourceId`（发送媒体时要用）。
+    /// 上传图片等源文件到 daemon，返回 `sourceId`（发送图片时要用）。
     /// 大文件上传可能较慢，单独放宽超时。
     pub async fn upload_bytes(&self, account: &str, file_name: &str, mime: &str, bytes: Vec<u8>) -> Result<String, String> {
         let token = self.token()?;

@@ -75,7 +75,7 @@ pub fn builtin_rules() -> Vec<Rule> {
     site.link = LinkReply {
         url: "https://github.com/vitasapple/wxbot-desktop".to_string(),
         title: "wxbot · 微信群关键词回复工具".to_string(),
-        description: "Tauri + Rust 写的 Windows 微信群机器人：固定回复、接口回复，文本/图片/链接/名片/语音/视频都能发".to_string(),
+        description: "Tauri + Rust 写的 Windows 微信群机器人：固定回复、接口回复，文本 / 图片（可多条）/ 链接 / 名片都能发".to_string(),
         thumbnail_url: String::new(),
     };
     list.push(site);

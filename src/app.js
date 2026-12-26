@@ -4,7 +4,7 @@ const { listen } = window.__TAURI__.event;
 
 const $ = (id) => document.getElementById(id);
 const MATCH_LABEL = { contains: '包含关键词', exact: '完全相等', regex: '正则匹配' };
-const REPLY_TYPE_LABEL = { text: '文本', image: '图片', voice: '语音', video: '视频', link: '链接', card: '名片', api: '接口' };
+const REPLY_TYPE_LABEL = { text: '文本', image: '图片', link: '链接', card: '名片', api: '接口' };
 
 const MEDIA_CFG = {
   image: {
@@ -12,18 +12,6 @@ const MEDIA_CFG = {
     placeholder: '例如：C:\\pics\\1.jpg\n或 https://example.com/a.png',
     accept: '图片',
     extensions: ['jpg', 'jpeg', 'png', 'gif', 'webp', 'bmp'],
-  },
-  voice: {
-    label: '音频文件路径或音频链接（wav / mp3 / m4a / aac / flac / ogg / amr 等）',
-    placeholder: '例如：C:\\audio\\hello.mp3',
-    accept: '音频',
-    extensions: ['wav', 'mp3', 'm4a', 'aac', 'flac', 'ogg', 'opus', 'webm', 'caf', 'amr'],
-  },
-  video: {
-    label: '视频文件路径或视频链接（mp4 / mov / 3gp 等）',
-    placeholder: '例如：C:\\video\\clip.mp4',
-    accept: '视频',
-    extensions: ['mp4', 'mov', '3gp', '3g2', 'mj2'],
   },
 };
 
@@ -358,7 +346,7 @@ function ruleSummary(rule) {
     return parts.join(' · ');
   }
   const type = replyTypeOf(rule);
-  if (type === 'image' || type === 'voice' || type === 'video') {
+  if (type === 'image') {
     const sources = (rule.media && rule.media.source ? rule.media.source : '')
       .split('\n')
       .map((s) => s.trim())
@@ -548,7 +536,7 @@ function renderStaticRules() {
 // 切换回复类型时，显示对应输入区
 function syncStaticFormType() {
   const type = $('static-type').value;
-  const isMedia = type === 'image' || type === 'voice' || type === 'video';
+  const isMedia = type === 'image';
   $('static-reply-text').classList.toggle('hidden', type !== 'text');
   $('static-reply-media').classList.toggle('hidden', !isMedia);
   $('static-reply-link').classList.toggle('hidden', type !== 'link');
@@ -631,7 +619,7 @@ $('static-form').addEventListener('submit', async (event) => {
       $('static-error').textContent = '请填写回复内容';
       return;
     }
-  } else if (type === 'image' || type === 'voice' || type === 'video') {
+  } else if (type === 'image') {
     rule.media.source = $('static-media-source').value.trim();
     if (!rule.media.source) {
       $('static-error').textContent = '请填写' + REPLY_TYPE_LABEL[type] + '的文件路径或链接';

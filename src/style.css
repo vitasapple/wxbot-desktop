@@ -421,3 +421,90 @@ input.num { width: 76px; flex: none; text-align: center; }
 .task-table .type-chip { margin: 0; }
 .task-table td.t-content { color: #4a443b; }
 #tasks-summary { margin: 8px 0 0; }
+
+/* ---------- 教程页 ---------- */
+.tut-steps { display: flex; flex-direction: column; gap: 10px; margin-top: 10px; }
+.tut-step {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  padding: 9px 11px;
+  border: 2px solid var(--ink);
+  border-radius: 12px;
+  background: #fffdf7;
+}
+.tut-num {
+  flex: none;
+  width: 26px;
+  height: 26px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  border: 2px solid var(--ink);
+  border-radius: 50%;
+  background: var(--teal);
+  font-weight: 800;
+  font-size: 13px;
+}
+.tut-step b { display: block; font-size: 13.5px; }
+.tut-step span { display: block; color: #5b544a; font-size: 12.5px; margin-top: 2px; }
+
+.tut-nav-list { display: flex; flex-direction: column; gap: 7px; }
+.tut-nav-row {
+  display: flex;
+  align-items: baseline;
+  gap: 10px;
+  padding: 7px 10px;
+  border: 2px solid var(--ink);
+  border-radius: 11px;
+  background: #fffdf7;
+  font-size: 12.5px;
+}
+.tut-nav-row b { flex: none; width: 86px; font-size: 13px; }
+.tut-nav-row span { color: #5b544a; }
+
+.tut-table-wrap { max-height: none; }
+.tut-table td { vertical-align: top; line-height: 1.65; }
+.tut-table td:first-child { width: 72px; white-space: nowrap; }
+.tut-table code { word-break: break-all; }
+
+.tut-ol { margin: 6px 0 8px; padding-left: 22px; }
+.tut-ol li { margin: 4px 0; line-height: 1.65; }
+.tut-ol code { word-break: break-all; }
+
+.code-block {
+  margin: 8px 0 0;
+  padding: 10px 12px;
+  border: 2px solid var(--ink);
+  border-radius: 12px;
+  background: #fffdf7;
+  font-family: "SFMono-Regular", Consolas, "Courier New", monospace;
+  font-size: 12px;
+  line-height: 1.6;
+  white-space: pre;
+  overflow-x: auto;
+  color: #3c372f;
+}
+
+.tut-kw-grid { display: flex; flex-direction: column; gap: 7px; margin-top: 8px; }
+.tut-kw-grid > div {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 5px;
+  padding: 6px 10px;
+  border: 2px solid var(--ink);
+  border-radius: 11px;
+  background: #fffdf7;
+}
+.tut-kw-desc { color: #5b544a; font-size: 12.5px; margin-left: 4px; }
+
+.faq { display: flex; flex-direction: column; gap: 8px; margin-top: 6px; }
+.faq-item {
+  padding: 8px 11px;
+  border: 2px solid var(--ink);
+  border-radius: 12px;
+  background: #fffdf7;
+}
+.faq-q { font-weight: 800; font-size: 13px; }
+.faq-a { margin-top: 3px; color: #5b544a; font-size: 12.5px; line-height: 1.65; }

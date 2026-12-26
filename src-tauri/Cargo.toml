@@ -1,6 +1,6 @@
 [package]
 name = "wxbot"
-version = "0.3.0"
+version = "0.4.0"
 description = "微信群关键词自动回复桌面客户端"
 edition = "2021"
 
@@ -17,7 +17,7 @@ tauri-plugin-dialog = "2"
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 tokio = { version = "1", features = ["rt-multi-thread", "macros", "time", "sync"] }
-# rustls-tls：接口回复需要访问 https；charset：正确解码非 UTF-8 文本；multipart：上传图片/语音/视频
+# rustls-tls：接口回复需要访问 https；charset：正确解码非 UTF-8 文本；multipart：上传图片
 reqwest = { version = "0.12", default-features = false, features = ["json", "stream", "multipart", "rustls-tls", "charset"] }
 futures-util = "0.3"
 regex = "1"

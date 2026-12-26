@@ -1,5 +1,5 @@
 //! 回复规则：数据结构、匹配、模板渲染、接口结果解析与本地 JSON 持久化。
-//! 规则动作分两种：static（固定回复：文本/图片/链接/名片/语音/视频）/ api（调用 HTTP 接口并把返回值作为回复）。
+//! 规则动作分两种：static（固定回复：文本/图片（可多条）/链接卡片/名片）/ api（调用 HTTP 接口并把返回值作为回复）。
 
 use std::path::Path;
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -69,7 +69,7 @@ pub struct ApiConfig {
     pub fallback: String,
 }
 
-/// 图片/语音/视频类回复：文件路径或 http(s) 链接；多行表示发多条（如多张图片）。
+/// 图片回复：文件路径或 http(s) 链接；多行表示发多条（多张图片）。
 #[derive(Serialize, Deserialize, Clone, Debug, Default)]
 #[serde(rename_all = "camelCase")]
 pub struct MediaReply {
@@ -114,13 +114,13 @@ pub struct Rule {
     pub match_mode: String,
     #[serde(default)]
     pub keywords: Vec<String>,
-    /// 固定回复类型：text 文本 / image 图片 / voice 语音 / video 视频 / link 链接 / card 名片
+    /// 固定回复类型：text 文本 / image 图片（可多条）/ link 链接 / card 名片
     #[serde(rename = "replyType", alias = "reply_type", default)]
     pub reply_type: String,
     /// 文本回复内容（replyType = text 时使用），支持 {keyword} {text} {sender} {group} 占位符
     #[serde(default)]
     pub reply: String,
-    /// 图片 / 语音 / 视频回复（replyType = image / voice / video 时使用）
+    /// 图片回复（replyType = image 时使用，多行=多张）
     #[serde(default)]
     pub media: MediaReply,
     /// 链接卡片回复（replyType = link 时使用）
@@ -169,8 +169,6 @@ pub fn split_lines(raw: &str) -> Vec<String> {
 pub fn reply_type_label(kind: &str) -> &'static str {
     match kind {
         "image" => "图片",
-        "voice" => "语音",
-        "video" => "视频",
         "link" => "链接",
         "card" => "名片",
         _ => "文本",
@@ -219,15 +217,17 @@ impl Rule {
                         return Err(format!("第 {} 条规则：回复内容不能为空", index + 1));
                     }
                 }
-                "image" | "voice" | "video" => {
+                "image" => {
                     self.media.source = self.media.source.trim().to_string();
                     if self.media.source.is_empty() {
-                        return Err(format!(
-                            "第 {} 条规则：请填写{}的文件路径或链接",
-                            index + 1,
-                            reply_type_label(&self.reply_type)
-                        ));
+                        return Err(format!("第 {} 条规则：请填写图片的文件路径或链接", index + 1));
                     }
+                }
+                "voice" | "video" => {
+                    return Err(format!(
+                        "第 {} 条规则：v0.4.0 起不再支持语音/视频回复，请删除这条规则或改成 文本 / 图片 / 链接 / 名片",
+                        index + 1
+                    ));
                 }
                 "link" => {
                     self.link.url = self.link.url.trim().to_string();
@@ -528,15 +528,16 @@ mod tests {
         assert_eq!(ok.reply_type, "image");
         assert_eq!(split_lines(&ok.media.source).len(), 2);
 
+        // v0.4.0 起不再支持语音/视频
         let mut voice = base_rule("static");
         voice.reply_type = "voice".to_string();
         voice.media.source = "C:\\a.mp3".to_string();
-        assert!(voice.normalized(0).is_ok());
+        assert!(voice.normalized(0).is_err());
 
         let mut video = base_rule("static");
         video.reply_type = "video".to_string();
         video.media.source = "C:\\a.mp4".to_string();
-        assert!(video.normalized(0).is_ok());
+        assert!(video.normalized(0).is_err());
 
         let mut bad = base_rule("static");
         bad.reply_type = "sticker".to_string();

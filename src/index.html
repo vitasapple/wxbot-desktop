@@ -16,6 +16,7 @@
         <button class="nav-item" data-page="tasks"><span class="nav-ico">📋</span>任务表</button>
         <button class="nav-item" data-page="static"><span class="nav-ico">💬</span>固定回复</button>
         <button class="nav-item" data-page="api"><span class="nav-ico">🌐</span>接口回复</button>
+        <button class="nav-item" data-page="tutorial"><span class="nav-ico">📖</span>教程</button>
         <button class="nav-item" data-page="settings"><span class="nav-ico">⚙️</span>设置</button>
       </nav>
       <div class="side-foot">
@@ -130,8 +131,6 @@
                 <option value="image">🖼️ 图片（可多条）</option>
                 <option value="link">🔗 链接卡片</option>
                 <option value="card">🪪 微信名片</option>
-                <option value="voice">🎤 语音</option>
-                <option value="video">🎬 视频</option>
               </select>
             </div>
 
@@ -141,7 +140,7 @@
               <input id="static-reply" type="text" placeholder="例如：123" autocomplete="off" />
             </div>
 
-            <!-- 图片 / 语音 / 视频 -->
+            <!-- 图片（可多条） -->
             <div class="form-sub hidden" id="static-reply-media">
               <div class="field full">
                 <label for="static-media-source" id="static-media-label">图片文件路径或图片链接（每行一个，可发多张）</label>
@@ -186,7 +185,7 @@
             </div>
           </form>
           <p class="form-error" id="static-error"></p>
-          <p class="tip">各种类型的输入里都支持占位符：<code>{keyword}</code> 命中的关键词 · <code>{text}</code> 完整消息 · <code>{sender}</code> 发送者 · <code>{group}</code> 群 ID。图片/语音/视频可以填本机文件路径，也可以填 http(s) 链接（机器人会自动下载后发送）；图片支持一次发多张（每行一个）。</p>
+          <p class="tip">各种类型的输入里都支持占位符：<code>{keyword}</code> 命中的关键词 · <code>{text}</code> 完整消息 · <code>{sender}</code> 发送者 · <code>{group}</code> 群 ID。图片可以填本机文件路径，也可以填 http(s) 链接（机器人会自动下载后发送）；<b>支持一次发多张</b>（每行一个，一行发一条）。</p>
         </div>
 
         <div class="card">
@@ -247,7 +246,7 @@
           </form>
           <p class="form-error" id="api-error"></p>
           <p class="tip">可用占位符：<code>{keyword}</code> 命中的关键词 · <code>{text}</code> 完整消息 · <code>{sender}</code> 发送者 · <code>{group}</code> 群 ID。接口返回 JSON 时用「结果字段」取内容（支持 <code>data.list.0.text</code> 这种点号路径），返回纯文本则把结果字段留空。</p>
-          <p class="tip">接口也可以返回非文本回复：在结果里放一个带 <code>type</code> 的对象即可，例如 <code>{"type":"image","url":"https://..."}</code>、<code>{"type":"image","urls":["...","..."]}</code>（多张图）、<code>{"type":"link","url":"...","title":"...","description":"..."}</code>、<code>{"type":"card","contactId":"self"}</code>、<code>{"type":"voice","url":"..."}</code>、<code>{"type":"video","url":"..."}</code>。</p>
+          <p class="tip">接口也可以返回非文本回复：在结果里放一个带 <code>type</code> 的对象即可，例如 <code>{"type":"image","url":"https://..."}</code>、<code>{"type":"image","urls":["...","..."]}</code>（多张图）、<code>{"type":"link","url":"...","title":"...","description":"..."}</code>、<code>{"type":"card","contactId":"self"}</code>。</p>
         </div>
 
         <div class="card">
@@ -260,7 +259,109 @@
         </div>
       </section>
 
-      <!-- ⑤ 设置 -->
+      <!-- ⑤ 教程 -->
+      <section class="page hidden" id="page-tutorial">
+        <div class="card">
+          <div class="card-head">
+            <h2>使用教程</h2>
+            <span class="pill green"><i></i>v0.4.0</span>
+          </div>
+          <p class="desc">四步就能让微信群按关键词自动回复，照着点一遍即可。</p>
+          <div class="tut-steps">
+            <div class="tut-step">
+              <div class="tut-num">1</div>
+              <div><b>扫码登录</b><span>左侧「登录」→ 点「获取登录二维码」→ 手机微信扫码并确认 → 点「确认登录」。建议用小号当机器人。</span></div>
+            </div>
+            <div class="tut-step">
+              <div class="tut-num">2</div>
+              <div><b>启动机器人</b><span>登录成功后点「启动机器人」，左下角状态变成「运行中」就开始了。</span></div>
+            </div>
+            <div class="tut-step">
+              <div class="tut-num">3</div>
+              <div><b>直接用内置任务</b><span>「任务表」里自带 6 个关键词（帮助、天气、群规、你好、官网、名片），默认全部开启，启动即生效。</span></div>
+            </div>
+            <div class="tut-step">
+              <div class="tut-num">4</div>
+              <div><b>加自己的关键词</b><span>在「固定回复」加固定内容（文本 / 图片 / 链接 / 名片），在「接口回复」加调用接口再回复的规则。</span></div>
+            </div>
+          </div>
+        </div>
+
+        <div class="card">
+          <div class="card-head"><h2>左侧页面都做什么</h2></div>
+          <div class="tut-nav-list">
+            <div class="tut-nav-row"><b>🔐 登录</b><span>扫码登录微信、启动 / 停止机器人、查看运行日志</span></div>
+            <div class="tut-nav-row"><b>📋 任务表</b><span>内置关键词任务表：看内置有哪些关键词和回复，单独开关或「恢复默认任务」</span></div>
+            <div class="tut-nav-row"><b>💬 固定回复</b><span>自己加的关键词 → 固定回复（文本 / 图片 / 链接卡片 / 微信名片）</span></div>
+            <div class="tut-nav-row"><b>🌐 接口回复</b><span>自己加的关键词 → 调一个 HTTP 接口 → 把接口返回的内容发到群里（例如接天气接口）</span></div>
+            <div class="tut-nav-row"><b>📖 教程</b><span>就是这一页，忘了怎么配可以回来翻</span></div>
+            <div class="tut-nav-row"><b>⚙️ 设置</b><span>回复冷却时间、是否只回复群聊、数据目录</span></div>
+          </div>
+        </div>
+
+        <div class="card">
+          <div class="card-head"><h2>固定回复的类型</h2></div>
+          <div class="table-wrap tut-table-wrap">
+            <table class="task-table tut-table">
+              <thead><tr><th>类型</th><th>怎么填</th></tr></thead>
+              <tbody>
+                <tr><td><span class="type-chip">文本</span></td><td>直接写要回复的话，例如「123」</td></tr>
+                <tr><td><span class="type-chip image">图片</span></td><td><b>支持一次发多条</b>：每行一个图片路径或链接，一行发一条，按顺序发；也可以点「选择文件」逐个添加。例如：<br><code>C:\pics\1.jpg</code><br><code>https://example.com/a.png</code></td></tr>
+                <tr><td><span class="type-chip link">链接</span></td><td>填链接地址 + 卡片标题（必填），描述和封面图链接可选</td></tr>
+                <tr><td><span class="type-chip card">名片</span></td><td>填 <code>self</code> 表示机器人自己的名片，也可以填 <code>wxid_xxx</code>（联系人）或 <code>gh_xxx</code>（公众号）</td></tr>
+              </tbody>
+            </table>
+          </div>
+          <p class="tip">匹配方式：「包含关键词」最常用，消息里出现这几个字就触发；「完全相等」要求整条消息一字不差；「正则表达式」给熟悉正则的人用。多个关键词用逗号分隔。</p>
+          <p class="tip">占位符：<code>{keyword}</code> 命中的关键词 · <code>{text}</code> 完整消息 · <code>{sender}</code> 发送者 · <code>{group}</code> 群 ID，可用在回复文本、图片地址、链接和接口参数里。</p>
+        </div>
+
+        <div class="card">
+          <div class="card-head"><h2>接口回复怎么配</h2></div>
+          <ol class="tut-ol">
+            <li><b>接口地址</b>：填你的 HTTP 接口，可以带占位符，如 <code>https://api.example.com/weather?city={keyword}</code>。</li>
+            <li><b>方法</b>：GET 或 POST；POST 时可以填请求体模板，例如 <code>{"text":"{text}","sender":"{sender}"}</code>。</li>
+            <li><b>结果字段</b>：接口返回 JSON 时用点号路径取内容，如 <code>data.text</code>、<code>data.list.0.text</code>；返回纯文本就留空。</li>
+            <li><b>失败兜底</b>：接口超时或报错时回复的话，留空则不回复（失败原因会写进运行日志）。</li>
+          </ol>
+          <p class="tip">接口不只能返回文字，也可以返回指定类型的回复（带 <code>type</code> 的 JSON 对象）：</p>
+          <pre class="code-block">{"type":"text","text":"今天晴 26℃"}
+{"type":"image","url":"https://example.com/a.jpg"}
+{"type":"image","urls":["https://example.com/a.jpg","https://example.com/b.png"]}
+{"type":"link","url":"https://example.com","title":"标题","description":"描述"}
+{"type":"card","contactId":"self"}</pre>
+        </div>
+
+        <div class="card">
+          <div class="card-head"><h2>内置关键词任务表</h2></div>
+          <p class="desc">随软件一起发布、默认全部开启、排在匹配顺序最前面：群里消息命中任意一个关键词就自动回复，命中第一条即停止。</p>
+          <div class="tut-kw-grid">
+            <div><span class="kw-chip">帮助</span><span class="kw-chip">菜单</span><span class="tut-kw-desc">回复任务表菜单</span></div>
+            <div><span class="kw-chip">天气</span><span class="tut-kw-desc">回复「123」（示例）</span></div>
+            <div><span class="kw-chip">群规</span><span class="tut-kw-desc">回复群规说明</span></div>
+            <div><span class="kw-chip">你好</span><span class="kw-chip">hello</span><span class="tut-kw-desc">回复打招呼</span></div>
+            <div><span class="kw-chip">官网</span><span class="kw-chip">项目地址</span><span class="tut-kw-desc">回复项目链接卡片</span></div>
+            <div><span class="kw-chip">名片</span><span class="tut-kw-desc">回复机器人自己的微信名片</span></div>
+          </div>
+          <p class="tip">在「任务表」页可以单独关掉某个内置任务，或点「恢复默认任务」一键还原；自己加的任务不受影响。</p>
+        </div>
+
+        <div class="card">
+          <div class="card-head"><h2>常见问题</h2></div>
+          <div class="faq">
+            <div class="faq-item"><div class="faq-q">Q：群里发关键词没反应？</div><div class="faq-a">按顺序检查：① 左下角是不是「运行中」；② 机器人是否已登录；③ 设置里「只回复群聊」是否开启（私聊测试时关掉它）；④ 关键词是否被别的规则先命中；⑤ 看「登录」页的运行日志有没有报错。</div></div>
+            <div class="faq-item"><div class="faq-q">Q：@机器人 说话或者引用某条消息，能触发吗？</div><div class="faq-a">可以。消息开头的 @某人 会被自动去掉再匹配，引用回复里的文字也会参与匹配。</div></div>
+            <div class="faq-item"><div class="faq-q">Q：为什么图片回复比文字慢一点？</div><div class="faq-a">发图片要先上传给微信再等它确认，多张会一张一张发；文字和链接卡片是直接发出的。</div></div>
+            <div class="faq-item"><div class="faq-q">Q：一次能发多少张图片？</div><div class="faq-a">规则里每行一张，一次建议不超过 10 张，单张不超过 25MB；本地图片路径和 http(s) 图片链接都可以，链接会先下载再上传。</div></div>
+            <div class="faq-item"><div class="faq-q">Q：担心同一句话刷屏？</div><div class="faq-a">在「设置」里调「同一会话回复冷却」，默认 1.2 秒，同一个群在这段时间内只回一次。</div></div>
+            <div class="faq-item"><div class="faq-q">Q：想换一个微信号当机器人？</div><div class="faq-a">先「停止」机器人，在「登录」页点「退出登录」，再重新获取二维码扫码即可。</div></div>
+            <div class="faq-item"><div class="faq-q">Q：规则和数据存在哪里？</div><div class="faq-a">存在本机数据目录（「设置」页底部可以看到路径），规则在 rules.json，设置项在 settings.json，不会上传到任何服务器。</div></div>
+            <div class="faq-item"><div class="faq-q">Q：找不到「语音」「视频」回复了？</div><div class="faq-a">v0.4.0 起已移除语音和视频回复（它们依赖体积很大的 FFmpeg，不是高频功能）。现在支持文本、图片（多条）、链接卡片、微信名片，以及接口返回以上类型。</div></div>
+          </div>
+        </div>
+      </section>
+
+      <!-- ⑥ 设置 -->
       <section class="page hidden" id="page-settings">
         <div class="card">
           <div class="card-head"><h2>机器人设置</h2></div>
