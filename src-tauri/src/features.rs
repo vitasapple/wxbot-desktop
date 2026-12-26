@@ -827,12 +827,14 @@ async fn sender_name(app: &AppHandle, daemon: &Daemon, account: &str, sender: &s
     if sender.is_empty() {
         return "群友".to_string();
     }
-    {
+    let cached = {
         let state = app.state::<AppState>();
-        if let Some(n) = state.names.lock().unwrap().get(sender) {
-            if !n.is_empty() {
-                return n.clone();
-            }
+        let names = state.names.lock().unwrap();
+        names.get(sender).cloned()
+    };
+    if let Some(n) = cached {
+        if !n.is_empty() {
+            return n;
         }
     }
     let mut name = String::new();
