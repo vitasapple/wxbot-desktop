@@ -13,9 +13,12 @@
       <div class="side-title"><span class="side-logo">🐾</span><span>wxbot 面板</span></div>
       <nav class="nav" id="nav">
         <button class="nav-item active" data-page="login"><span class="nav-ico">🔐</span>登录</button>
+        <button class="nav-item" data-page="groups"><span class="nav-ico">👥</span>群聊</button>
         <button class="nav-item" data-page="tasks"><span class="nav-ico">📋</span>任务表</button>
         <button class="nav-item" data-page="static"><span class="nav-ico">💬</span>固定回复</button>
         <button class="nav-item" data-page="api"><span class="nav-ico">🌐</span>接口回复</button>
+        <button class="nav-item" data-page="features"><span class="nav-ico">🎮</span>内置玩法</button>
+        <button class="nav-item" data-page="schedules"><span class="nav-ico">⏰</span>定时发送</button>
         <button class="nav-item" data-page="tutorial"><span class="nav-ico">📖</span>教程</button>
         <button class="nav-item" data-page="settings"><span class="nav-ico">⚙️</span>设置</button>
       </nav>
@@ -81,6 +84,25 @@
         </div>
       </section>
 
+      <!-- ①½ 群聊管理（读出所有群 + 每群是否启用机器人） -->
+      <section class="page hidden" id="page-groups">
+        <div class="card">
+          <div class="card-head">
+            <h2>群聊管理</h2>
+            <div class="row">
+              <button class="btn teal small" id="btn-refresh-groups">🔄 刷新群列表</button>
+              <button class="btn yellow small" id="btn-groups-all-on">全部开启</button>
+              <button class="btn white small" id="btn-groups-all-off">全部关闭</button>
+            </div>
+          </div>
+          <p class="desc">机器人会读出这个微信号加入的<b>所有群聊</b>。只有在这里<b>打开开关</b>的群才会自动回复（新群默认关闭）；固定回复、接口回复和内置玩法都只在已启用的群里生效。</p>
+          <p class="hint" id="groups-hint"></p>
+          <div id="groups-empty" class="empty hidden">还没有读到群聊：先在「登录」页完成扫码登录，再点右上角「🔄 刷新群列表」。</div>
+          <ul id="group-list" class="rule-list"></ul>
+          <p class="muted" id="groups-summary"></p>
+        </div>
+      </section>
+
       <!-- ② 任务表（内置关键词任务表 + 全部任务一览） -->
       <section class="page hidden" id="page-tasks">
         <div class="card">
@@ -133,6 +155,11 @@
                 <option value="card">🪪 微信名片</option>
                 <option value="forward">📨 合并转发（折叠消息）</option>
               </select>
+            </div>
+
+            <div class="field full">
+              <label>适用群聊（不选 = 所有已启用的群）</label>
+              <div class="group-picker" id="static-groups"></div>
             </div>
 
             <!-- 文本 -->
@@ -245,6 +272,10 @@
               <input id="api-timeout" type="number" min="1" max="30" value="8" />
             </div>
             <div class="field full">
+              <label>适用群聊（不选 = 所有已启用的群）</label>
+              <div class="group-picker" id="api-groups"></div>
+            </div>
+            <div class="field full">
               <label for="api-url">接口地址（可带占位符）</label>
               <input id="api-url" type="text" placeholder="https://api.example.com/weather?city={keyword}" autocomplete="off" />
             </div>
@@ -277,14 +308,37 @@
         </div>
       </section>
 
+      <!-- ④½ 内置玩法 & 常用功能 -->
+      <section class="page hidden" id="page-features">
+        <div class="card">
+          <div class="card-head">
+            <h2>内置玩法 &amp; 常用功能</h2>
+            <div class="row">
+              <button class="btn yellow small" id="btn-features-all-on">全部开启</button>
+              <button class="btn white small" id="btn-features-all-off">全部关闭</button>
+            </div>
+          </div>
+          <p class="desc">免费接口 + 本地暖群小游戏，<b>不用申请 Key</b>，每个功能都有独立开关（默认关闭，打开即用）。只在「群聊」页已启用的群里回复；群里发「功能」可以查看当前已开启的玩法，天气 / 运势 / 签到等在私聊里也能用（关闭「只回复群聊」时）。</p>
+          <p class="hint" id="features-hint"></p>
+        </div>
+        <div class="card">
+          <div class="card-head"><h2>🧰 常用功能</h2><span class="muted" id="features-tool-count"></span></div>
+          <ul id="features-tool-list" class="rule-list"></ul>
+        </div>
+        <div class="card">
+          <div class="card-head"><h2>🎉 暖群玩法</h2><span class="muted" id="features-fun-count"></span></div>
+          <ul id="features-fun-list" class="rule-list"></ul>
+        </div>
+      </section>
+
       <!-- ⑤ 教程 -->
       <section class="page hidden" id="page-tutorial">
         <div class="card">
           <div class="card-head">
             <h2>使用教程</h2>
-            <span class="pill green"><i></i>v0.4.0</span>
+            <span class="pill green"><i></i>v0.7.0</span>
           </div>
-          <p class="desc">四步就能让微信群按关键词自动回复，照着点一遍即可。</p>
+          <p class="desc">五步就能让微信群按关键词自动回复，并只在你想管的群里生效，照着点一遍即可。</p>
           <div class="tut-steps">
             <div class="tut-step">
               <div class="tut-num">1</div>
@@ -292,15 +346,19 @@
             </div>
             <div class="tut-step">
               <div class="tut-num">2</div>
-              <div><b>启动机器人</b><span>登录成功后点「启动机器人」，左下角状态变成「运行中」就开始了。</span></div>
+              <div><b>选要管的群聊</b><span>打开「群聊」页 → 点「🔄 刷新群列表」读出微信号加入的所有群 → 把要机器人回复的群<b>打开开关</b>（默认全部关闭，防止在别的群乱说话）。</span></div>
             </div>
             <div class="tut-step">
               <div class="tut-num">3</div>
-              <div><b>直接用内置任务</b><span>「任务表」里自带 6 个关键词（帮助、天气、群规、你好、官网、名片），默认全部开启，启动即生效。</span></div>
+              <div><b>启动机器人</b><span>登录成功后点「启动机器人」，左下角状态变成「运行中」就开始了；只有已启用开关的群才会回复。</span></div>
             </div>
             <div class="tut-step">
               <div class="tut-num">4</div>
-              <div><b>加自己的关键词</b><span>在「固定回复」加固定内容（文本 / 图片 / 链接 / 名片），在「接口回复」加调用接口再回复的规则。</span></div>
+              <div><b>直接用内置任务和玩法</b><span>「任务表」自带 5 个关键词（帮助、群规、你好、官网、名片），默认开启；「内置玩法」里有天气、签到、运势、夸夸、答案之书、冷笑话、猫猫图等，打开开关即可用。</span></div>
+            </div>
+            <div class="tut-step">
+              <div class="tut-num">5</div>
+              <div><b>加自己的关键词</b><span>在「固定回复」加固定内容（文本 / 图片 / 链接 / 名片 / 合并转发），在「接口回复」加调用接口再回复的规则；表单里还能指定「适用群聊」。</span></div>
             </div>
           </div>
         </div>
@@ -309,9 +367,12 @@
           <div class="card-head"><h2>左侧页面都做什么</h2></div>
           <div class="tut-nav-list">
             <div class="tut-nav-row"><b>🔐 登录</b><span>扫码登录微信、启动 / 停止机器人、查看运行日志</span></div>
-            <div class="tut-nav-row"><b>📋 任务表</b><span>内置关键词任务表：看内置有哪些关键词和回复，单独开关或「恢复默认任务」</span></div>
-            <div class="tut-nav-row"><b>💬 固定回复</b><span>自己加的关键词 → 固定回复（文本 / 图片 / 链接卡片 / 微信名片 / 合并转发）；页面底部可查看、删除已保存的聊天记录素材</span></div>
-            <div class="tut-nav-row"><b>🌐 接口回复</b><span>自己加的关键词 → 调一个 HTTP 接口 → 把接口返回的内容发到群里（例如接天气接口）</span></div>
+            <div class="tut-nav-row"><b>👥 群聊</b><span>读出微信号加入的所有群聊；每个群单独开关，只有打开开关的群机器人才会回复；支持全部开启 / 全部关闭</span></div>
+            <div class="tut-nav-row"><b>📋 任务表</b><span>内置关键词任务：看内置有哪些关键词和回复，单独开关或「恢复默认任务」</span></div>
+            <div class="tut-nav-row"><b>💬 固定回复</b><span>自己加的关键词 → 固定回复（文本 / 图片 / 链接卡片 / 微信名片 / 合并转发）；可指定这条规则只在某几个群生效；页面底部可查看、删除已保存的聊天记录素材</span></div>
+            <div class="tut-nav-row"><b>🌐 接口回复</b><span>自己加的关键词 → 调一个 HTTP 接口 → 把接口返回的内容发到群里（例如接天气接口）；同样可指定适用群聊</span></div>
+            <div class="tut-nav-row"><b>🎮 内置玩法</b><span>内置的常用功能和暖群玩法（天气、一言、猫猫图、狗狗图、签到排行、今日运势、夸夸、答案之书、帮我选、冷笑话），每个都有独立开关，打开即用</span></div>
+            <div class="tut-nav-row"><b>⏰ 定时发送</b><span>给任意一条保存好的消息（任务、固定回复、接口回复、素材）设置日期 + 时间，到点自动发到指定群；在这里查看待发送 / 已发送记录和删除</span></div>
             <div class="tut-nav-row"><b>📖 教程</b><span>就是这一页，忘了怎么配可以回来翻</span></div>
             <div class="tut-nav-row"><b>⚙️ 设置</b><span>回复冷却时间、是否只回复群聊、数据目录</span></div>
           </div>
@@ -354,16 +415,61 @@
 
         <div class="card">
           <div class="card-head"><h2>内置关键词任务表</h2></div>
-          <p class="desc">随软件一起发布、默认全部开启、排在匹配顺序最前面：群里消息命中任意一个关键词就自动回复，命中第一条即停止。</p>
+          <p class="desc">随软件一起发布、默认开启：群里消息命中任意一个关键词就自动回复，命中第一条即停止。v0.7.0 起原来的「天气 → 123」示例换成了真正的「天气查询」内置玩法。</p>
           <div class="tut-kw-grid">
-            <div><span class="kw-chip">帮助</span><span class="kw-chip">菜单</span><span class="tut-kw-desc">回复任务表菜单</span></div>
-            <div><span class="kw-chip">天气</span><span class="tut-kw-desc">回复「123」（示例）</span></div>
+            <div><span class="kw-chip">帮助</span><span class="kw-chip">菜单</span><span class="tut-kw-desc">回复任务表菜单（提示可用关键词和「功能」入口）</span></div>
+            <div><span class="kw-chip">功能</span><span class="kw-chip">玩法</span><span class="tut-kw-desc">列出当前已开启的内置玩法（始终可用，不算在开关里）</span></div>
             <div><span class="kw-chip">群规</span><span class="tut-kw-desc">回复群规说明</span></div>
             <div><span class="kw-chip">你好</span><span class="kw-chip">hello</span><span class="tut-kw-desc">回复打招呼</span></div>
             <div><span class="kw-chip">官网</span><span class="kw-chip">项目地址</span><span class="tut-kw-desc">回复项目链接卡片</span></div>
             <div><span class="kw-chip">名片</span><span class="tut-kw-desc">回复机器人自己的微信名片</span></div>
           </div>
-          <p class="tip">在「任务表」页可以单独关掉某个内置任务，或点「恢复默认任务」一键还原；自己加的任务不受影响。</p>
+          <p class="tip">在「任务表」页可以单独关掉某个内置任务，或点「恢复默认任务」一键还原；自己加的任务不受影响。内置任务对所有已启用的群生效。</p>
+        </div>
+
+        <div class="card">
+          <div class="card-head"><h2>群聊管理（只管你想管的群）</h2></div>
+          <ol class="tut-ol">
+            <li>先在「登录」页完成扫码登录（机器人只能读到已登录微信号加入的群）。</li>
+            <li>打开「群聊」页，点右上角 <b>🔄 刷新群列表</b>，软件会从微信同步并列出这个微信号加入的所有群。</li>
+            <li>每个群右侧都有开关：<b>打开</b> = 在这个群自动回复；<b>关闭</b> = 在这个群完全沉默。新读到的群默认关闭。</li>
+            <li>也可以在下方「全部开启 / 全部关闭」一次性设置；以后又进了新群，再点一次「刷新群列表」即可。</li>
+            <li>「固定回复」和「接口回复」表单里的 <b>适用群聊</b>：不勾选 = 所有已启用的群都生效；勾选某几个群 = 这条规则只在这几个群回复。</li>
+          </ol>
+        </div>
+
+        <div class="card">
+          <div class="card-head"><h2>内置玩法 &amp; 常用功能</h2></div>
+          <p class="desc">每个玩法都有独立开关（在「内置玩法」页，<b>默认关闭</b>），打开后群成员发送对应关键词就会自动回复。全部用的是免费接口或内置数据，<b>不用申请 Key、不用填任何配置</b>。</p>
+          <div class="table-wrap tut-table-wrap">
+            <table class="task-table tut-table">
+              <thead><tr><th>玩法</th><th>怎么用</th></tr></thead>
+              <tbody>
+                <tr><td><span class="type-chip link">🌤️ 天气查询</span></td><td>发送 <code>天气 北京</code> / <code>北京天气</code> / <code>天气</code>（不带城市按机器人电脑的 IP 定位）。数据来自 Open-Meteo 免费接口，回复当前温度、体感、湿度、风速、今日高低温、降水概率和穿衣建议</td></tr>
+                <tr><td><span class="type-chip">💬 一言 / 金句</span></td><td>发送 <code>一言</code> / <code>金句</code> / <code>语录</code>，随机一句名言或动漫台词（hitokoto.cn 免费接口）</td></tr>
+                <tr><td><span class="type-chip image">🐱 随机猫猫图</span></td><td>发送 <code>猫猫</code> / <code>来只猫</code> / <code>吸猫</code>，机器人直接发一张猫猫图片（thecatapi.com 免费接口）</td></tr>
+                <tr><td><span class="type-chip image">🐶 随机狗狗图</span></td><td>发送 <code>狗狗</code> / <code>来只狗</code> / <code>撸狗</code>，机器人直接发一张狗狗图片（dog.ceo 免费接口）</td></tr>
+                <tr><td><span class="type-chip">📅 每日签到 + 排行榜</span></td><td>发送 <code>签到</code> / <code>打卡</code>，自动记连续天数和今天第几个签到；发送 <code>签到排行</code> 看本群前 5 名。数据只存在本机 checkins.json</td></tr>
+                <tr><td><span class="type-chip">🔮 今日运势</span></td><td>发送 <code>今日运势</code> / <code>运势</code> / <code>抽签</code>，随机生成运势等级、幸运色、幸运数字和宜忌；同一个人当天结果固定（纯本地随机）</td></tr>
+                <tr><td><span class="type-chip">🌈 夸夸 / 彩虹屁</span></td><td>发送 <code>夸我</code> / <code>夸夸</code> / <code>彩虹屁</code>，随机夸你一句（本地内置，不联网）</td></tr>
+                <tr><td><span class="type-chip">📖 答案之书</span></td><td>发送 <code>答案之书</code> 或 <code>答案之书 问题</code>，随机翻出一个答案（本地内置）</td></tr>
+                <tr><td><span class="type-chip">🎲 帮我选 / 吃什么</span></td><td>发送 <code>帮我选 火锅 烧烤 麻辣烫</code> 随机选一个（支持空格、逗号、顿号、「还是」分隔）；发送 <code>吃什么</code> / <code>吃啥</code> 随机推荐一道菜</td></tr>
+                <tr><td><span class="type-chip">🧊 冷笑话</span></td><td>发送 <code>冷笑话</code> / <code>讲个笑话</code>，随机讲一个冷笑话（本地内置）</td></tr>
+              </tbody>
+            </table>
+          </div>
+          <p class="tip">内置玩法优先于「固定回复 / 接口回复」的关键词规则；例如你想自己用接口做天气，把「天气查询」的开关关掉即可。天气、猫猫图、狗狗图、一言需要电脑能上网。</p>
+        </div>
+
+        <div class="card">
+          <div class="card-head"><h2>定时发送（定时发消息）</h2></div>
+          <ol class="tut-ol">
+            <li>在「任务表」「固定回复」「接口回复」的每一条旁边，或者「固定回复」页底部「已保存的素材」旁边，都有一个 <b>⏰ 定时</b> 按钮。</li>
+            <li>点它打开弹窗，选好 <b>发送日期</b> 和 <b>发送时间</b>（精确到分钟），再选择要发到哪些群：不勾选 = 所有已启用的群；勾选 = 只发到选中的群。</li>
+            <li>点「保存定时」，到「⏰ 定时发送」页能看到这条任务、目标时间和状态（待发送 / 已发送 / 发送失败原因）。</li>
+            <li>到点后机器人按这条消息原本的内容发送：固定回复发原内容、接口回复会当场调接口、素材会转发聊天记录卡片；需要机器人「运行中」并且电脑开机联网。</li>
+            <li>待发送的任务可以在「定时发送」页删除；错过时间超过 5 分钟（比如当时电脑关机）则不会补发，并标记为失败。</li>
+          </ol>
         </div>
 
         <div class="card">
@@ -378,8 +484,25 @@
             <div class="faq-item"><div class="faq-q">Q：规则和数据存在哪里？</div><div class="faq-a">存在本机数据目录（「设置」页底部可以看到路径），规则在 rules.json，设置项在 settings.json，不会上传到任何服务器。</div></div>
             <div class="faq-item"><div class="faq-q">Q：折叠消息（合并转发）怎么用？</div><div class="faq-a">① 私聊机器人，把手机里做好的合并转发卡片发给它；② 机器人收到后，<b>引用</b>这张卡片并发送 <code>存%资料</code>，它会回复「已保存素材」；③ 在「固定回复」里加一条规则：关键词「资料」、类型「合并转发」、素材名称「资料」；④ 群里有人发「资料」，机器人就把这张卡片原样转到群里。想换内容就重新发一张卡片再 <code>存%资料</code> 覆盖；不想要了在「固定回复」页底部点「删除」或私聊发 <code>删%资料</code>。注意：只能用「引用」的方式，分隔符是 %，名称不能带空格；只有第一个存素材的人（管理员）的指令有效。</div></div>
             <div class="faq-item"><div class="faq-q">Q：为什么机器人说我引用的不是聊天记录卡片？</div><div class="faq-a">「存%名称」必须引用一条<b>聊天记录卡片</b>（微信里合并转发出来的那种折叠消息），普通文字、图片、链接不行；如果卡片刚发过去还没同步好，等几秒再引用它发一次。机器人只转发自己这个微信号本地收到的卡片，所以要先私聊发给它。</div></div>
+            <div class="faq-item"><div class="faq-q">Q：机器人在群里不说话了？</div><div class="faq-a">除了原有的检查项，v0.7.0 起还要看两处：①「群聊」页里这个群有没有<b>打开开关</b>（新群默认是关闭的，点「刷新群列表」后打开）；②如果用到了天气、签到等，确认「内置玩法」页对应开关已打开。</div></div>
+            <div class="faq-item"><div class="faq-q">Q：只想让机器人在 A 群回复，B 群不要说话？</div><div class="faq-a">打开「群聊」页 → 刷新群列表 → 只把 A 群的开关打开、B 群保持关闭。如果想更细：在「固定回复 / 接口回复」的规则里勾选「适用群聊」只选 A 群，这条规则就只在 A 群生效。</div></div>
+            <div class="faq-item"><div class="faq-q">Q：内置玩法的接口收费吗？需要申请 Key 吗？</div><div class="faq-a">不需要。天气用 Open-Meteo（免 Key）、一言用 hitokoto.cn、猫猫图用 thecatapi.com、狗狗图用 dog.ceo，都是公开免费接口；签到、运势、夸夸、答案之书、帮我选、冷笑话的数据直接内置在软件里，不联网也能用。</div></div>
             <div class="faq-item"><div class="faq-q">Q：找不到「语音」「视频」回复了？</div><div class="faq-a">v0.4.0 起已移除语音和视频回复（它们依赖体积很大的 FFmpeg，不是高频功能）。现在支持文本、图片（多条）、链接卡片、微信名片，以及接口返回以上类型。</div></div>
           </div>
+        </div>
+      </section>
+
+      <!-- ④¾ 定时发送 -->
+      <section class="page hidden" id="page-schedules">
+        <div class="card">
+          <div class="card-head">
+            <h2>定时发送</h2>
+            <span class="muted" id="schedule-count"></span>
+          </div>
+          <p class="desc">在「任务表」「固定回复」「接口回复」「已保存的素材」里点 <b>⏰ 定时</b>，选好<b>日期、时间</b>和要发送的群，到点机器人自动发出去。一次性定时；需要机器人处于「运行中」且电脑开着并联网，错过时间太久的任务不会补发。</p>
+          <p class="hint" id="schedules-hint"></p>
+          <div id="schedules-empty" class="empty hidden">还没有定时任务：去任意一条保存好的消息旁边点「⏰ 定时」就能设置日期和时间。</div>
+          <ul id="schedule-list" class="rule-list"></ul>
         </div>
       </section>
 
@@ -415,6 +538,36 @@
         </div>
       </section>
     </main>
+  </div>
+
+  <!-- 定时发送弹窗 -->
+  <div class="modal hidden" id="schedule-modal">
+    <div class="modal-box card">
+      <div class="card-head">
+        <h2>⏰ 定时发送</h2>
+        <button class="btn white small" id="schedule-close">关闭</button>
+      </div>
+      <p class="desc" id="schedule-target-desc"></p>
+      <div class="row">
+        <div class="field grow2">
+          <label for="schedule-date">发送日期</label>
+          <input type="date" id="schedule-date" />
+        </div>
+        <div class="field grow2">
+          <label for="schedule-time">发送时间</label>
+          <input type="time" id="schedule-time" step="60" />
+        </div>
+      </div>
+      <div class="field">
+        <label>发到哪些群（不选 = 所有已启用的群）</label>
+        <div class="group-picker" id="schedule-groups"></div>
+      </div>
+      <p class="hint" id="schedule-hint"></p>
+      <div class="row" style="justify-content: flex-end;">
+        <button class="btn white small" id="schedule-cancel">取消</button>
+        <button class="btn teal small" id="schedule-save">✓ 保存定时</button>
+      </div>
+    </div>
   </div>
 
   <script src="app.js"></script>

@@ -4,8 +4,11 @@
 mod bot;
 mod builtin;
 mod daemon;
+mod features;
+mod groups;
 mod materials;
 mod rules;
+mod schedules;
 mod settings;
 
 use std::collections::{HashMap, VecDeque};
@@ -20,7 +23,10 @@ use serde_json::{json, Value};
 use tauri::{AppHandle, Manager, State};
 
 use crate::daemon::{AccountInfo, Daemon};
+use crate::features::{CheckinStore, FeatureInfo, FeatureStore};
+use crate::groups::{GroupSetting, GroupStore};
 use crate::materials::{load_materials, write_materials, Material, MaterialStore};
+use crate::schedules::{Schedule, ScheduleStore};
 use crate::rules::{load_rules as load_rules_file, save_rules as write_rules_file, Rule};
 use crate::settings::{load_settings, save_settings as write_settings_file, Settings};
 
@@ -74,6 +80,15 @@ pub struct AppState {
     pub settings_path: PathBuf,
     pub materials: Mutex<MaterialStore>,
     pub materials_path: PathBuf,
+    pub groups: Mutex<GroupStore>,
+    pub groups_path: PathBuf,
+    pub features: Mutex<FeatureStore>,
+    pub features_path: PathBuf,
+    pub checkins: Mutex<CheckinStore>,
+    pub checkins_path: PathBuf,
+    pub names: Mutex<HashMap<String, String>>,
+    pub schedules: Mutex<ScheduleStore>,
+    pub schedules_path: PathBuf,
     pub login: Mutex<Option<LoginSession>>,
     pub bot: Mutex<BotControl>,
     pub logs: Mutex<VecDeque<LogItem>>,
@@ -88,8 +103,16 @@ impl AppState {
         let rules_path = dir.join("rules.json");
         let settings_path = dir.join("settings.json");
         let materials_path = dir.join("materials.json");
+        let groups_path = dir.join("groups.json");
+        let features_path = dir.join("features.json");
+        let checkins_path = dir.join("checkins.json");
+        let schedules_path = dir.join("schedules.json");
         let settings = load_settings(&settings_path);
         let materials = load_materials(&materials_path);
+        let groups = groups::load_groups(&groups_path);
+        let features = features::load_features(&features_path);
+        let checkins = features::load_checkins(&checkins_path);
+        let schedules = schedules::load_schedules(&schedules_path);
         // 读取已保存的规则，并把「内置关键词任务表」合并进来（缺失的补上、文案跟随版本更新、保留用户开关）
         let saved = if rules_path.exists() {
             load_rules_file(&rules_path)
@@ -108,6 +131,15 @@ impl AppState {
             settings_path,
             materials: Mutex::new(materials),
             materials_path,
+            groups: Mutex::new(groups),
+            groups_path,
+            features: Mutex::new(features),
+            features_path,
+            checkins: Mutex::new(checkins),
+            checkins_path,
+            names: Mutex::new(HashMap::new()),
+            schedules: Mutex::new(schedules),
+            schedules_path,
             login: Mutex::new(None),
             bot: Mutex::new(BotControl::default()),
             logs: Mutex::new(VecDeque::new()),
@@ -615,6 +647,188 @@ fn delete_material(app: AppHandle, alias: String) -> Result<Vec<Material>, Strin
 }
 
 // ---------------------------------------------------------------------------
+// 群聊管理（读取所有群聊 + 每群是否启用机器人）
+// ---------------------------------------------------------------------------
+
+/// 读取当前登录的机器人账号；没登录时给出提示。
+async fn authed_account(state: &AppState) -> Result<AccountInfo, String> {
+    let accounts = state.daemon.list_accounts().await?;
+    accounts
+        .into_iter()
+        .find(|a| a.authenticated)
+        .ok_or_else(|| "请先在「登录」页完成微信扫码登录".to_string())
+}
+
+#[tauri::command]
+fn get_groups(state: State<AppState>) -> Vec<GroupSetting> {
+    state.groups.lock().unwrap().sorted()
+}
+
+/// 从 daemon 读取微信号加入的所有群聊（先尝试从微信同步一次群目录），
+/// 合并进本地群设置（保留已有开关，新群默认关闭），返回完整列表。
+#[tauri::command]
+async fn refresh_groups(app: AppHandle) -> Result<Vec<GroupSetting>, String> {
+    let state = app.state::<AppState>();
+    ensure_daemon(&app).await?;
+    let account = authed_account(&state).await?;
+    let fetched = groups::sync_groups(&state.daemon, &account.id).await?;
+    let (list, changed) = {
+        let mut store = state.groups.lock().unwrap();
+        let mut next = store.clone();
+        let changed = next.merge_fetched(&fetched);
+        if changed {
+            groups::save_groups(&state.groups_path, &next)?;
+            *store = next;
+        }
+        (store.sorted(), changed)
+    };
+    if changed || list.is_empty() {
+        let enabled = list.iter().filter(|g| g.enabled).count();
+        state.push_log(format!("已读取群聊列表：共 {} 个群，已启用 {} 个", list.len(), enabled));
+    }
+    Ok(list)
+}
+
+/// 打开 / 关闭某个群的机器人开关。
+#[tauri::command]
+fn set_group_enabled(app: AppHandle, id: String, name: String, enabled: bool) -> Result<Vec<GroupSetting>, String> {
+    let state = app.state::<AppState>();
+    if !id.ends_with("@chatroom") {
+        return Err("无效的群 ID".to_string());
+    }
+    let mut store = state.groups.lock().unwrap();
+    let mut next = store.clone();
+    next.set_enabled(&id, &name, enabled);
+    groups::save_groups(&state.groups_path, &next)?;
+    *store = next;
+    let list = store.sorted();
+    drop(store);
+    if let Some(g) = list.iter().find(|g| g.id == id) {
+        let label = if g.enabled { "已启用机器人" } else { "已停用机器人" };
+        state.push_log(format!("群「{}」{}", g.name, label));
+    }
+    Ok(list)
+}
+
+/// 一键开启 / 关闭全部群聊的机器人开关。
+#[tauri::command]
+fn set_all_groups_enabled(app: AppHandle, enabled: bool) -> Result<Vec<GroupSetting>, String> {
+    let state = app.state::<AppState>();
+    let mut store = state.groups.lock().unwrap();
+    let mut next = store.clone();
+    let changed = next.set_all(enabled);
+    if changed {
+        groups::save_groups(&state.groups_path, &next)?;
+        *store = next;
+    }
+    let list = store.sorted();
+    drop(store);
+    state.push_log(format!("已{}全部群聊的机器人", if enabled { "开启" } else { "关闭" }));
+    Ok(list)
+}
+
+// ---------------------------------------------------------------------------
+// 内置玩法 & 常用功能（每个功能单独开关）
+// ---------------------------------------------------------------------------
+
+#[tauri::command]
+fn get_features(state: State<AppState>) -> Vec<FeatureInfo> {
+    let store = state.features.lock().unwrap();
+    features::catalog(&store)
+}
+
+#[tauri::command]
+fn set_feature(app: AppHandle, id: String, enabled: bool) -> Result<Vec<FeatureInfo>, String> {
+    let state = app.state::<AppState>();
+    let mut guard = state.features.lock().unwrap();
+    let mut next = guard.clone();
+    features::set_feature(&mut next, &id, enabled)?;
+    features::save_features(&state.features_path, &next)?;
+    *guard = next;
+    let list = features::catalog(&guard);
+    drop(guard);
+    if let Some(f) = list.iter().find(|f| f.id == id) {
+        state.push_log(format!("内置玩法「{}」{}", f.name, if enabled { "已开启" } else { "已关闭" }));
+    }
+    Ok(list)
+}
+
+#[tauri::command]
+fn set_all_features(app: AppHandle, enabled: bool) -> Result<Vec<FeatureInfo>, String> {
+    let state = app.state::<AppState>();
+    let mut guard = state.features.lock().unwrap();
+    let mut next = guard.clone();
+    features::set_all(&mut next, enabled);
+    features::save_features(&state.features_path, &next)?;
+    *guard = next;
+    let list = features::catalog(&guard);
+    drop(guard);
+    state.push_log(format!("内置玩法已全部{}", if enabled { "开启" } else { "关闭" }));
+    Ok(list)
+}
+
+// ---------------------------------------------------------------------------
+// 定时发送（给已保存的消息设置日期 + 时间，到点自动发到指定群）
+// ---------------------------------------------------------------------------
+
+#[tauri::command]
+fn get_schedules(state: State<AppState>) -> Vec<Schedule> {
+    state.schedules.lock().unwrap().sorted()
+}
+
+#[tauri::command]
+fn create_schedule(
+    app: AppHandle,
+    kind: String,
+    rule: String,
+    alias: String,
+    title: String,
+    at: u64,
+    groups: Vec<String>,
+) -> Result<Vec<Schedule>, String> {
+    let state = app.state::<AppState>();
+    if kind == "rule" {
+        let rules = state.rules.lock().unwrap();
+        if !rules.iter().any(|r| r.id == rule) {
+            return Err("要定时发送的规则不存在（可能已被删除）".to_string());
+        }
+    } else if kind == "forward" {
+        let mats = state.materials.lock().unwrap();
+        if mats.find(&alias).is_none() {
+            return Err(format!("没有找到素材「{alias}」，请先私聊机器人保存素材"));
+        }
+    }
+    let sched = schedules::build_schedule(&kind, &rule, &alias, &title, at, &groups)?;
+    let mut store = state.schedules.lock().unwrap();
+    let mut next = store.clone();
+    next.add(sched.clone());
+    schedules::save_schedules(&state.schedules_path, &next)?;
+    *store = next;
+    let list = store.sorted();
+    drop(store);
+    state.push_log(format!("已添加定时任务「{}」", sched.title));
+    Ok(list)
+}
+
+#[tauri::command]
+fn delete_schedule(app: AppHandle, id: String) -> Result<Vec<Schedule>, String> {
+    let state = app.state::<AppState>();
+    let mut store = state.schedules.lock().unwrap();
+    let mut next = store.clone();
+    let removed = next.remove(&id);
+    if removed {
+        schedules::save_schedules(&state.schedules_path, &next)?;
+        *store = next;
+    }
+    let list = store.sorted();
+    drop(store);
+    if removed {
+        state.push_log("已删除一条定时任务");
+    }
+    Ok(list)
+}
+
+// ---------------------------------------------------------------------------
 // 设置与关于
 // ---------------------------------------------------------------------------
 
@@ -682,6 +896,17 @@ async fn start_bot(app: AppHandle) -> Result<BotStatus, String> {
         .into_iter()
         .find(|a| a.authenticated)
         .ok_or_else(|| "请先完成微信扫码登录".to_string())?;
+    // 启动前顺手刷新一次群聊列表（失败不影响启动），保证「群聊」页尽量是最新的
+    if let Ok(fetched) = groups::fetch_groups(&daemon, &account.id).await {
+        if !fetched.is_empty() {
+            let mut store = state.groups.lock().unwrap();
+            let mut next = store.clone();
+            if next.merge_fetched(&fetched) {
+                let _ = groups::save_groups(&state.groups_path, &next);
+                *store = next;
+            }
+        }
+    }
     let stop = Arc::new(AtomicBool::new(false));
     {
         let mut guard = state.bot.lock().unwrap();
@@ -697,8 +922,15 @@ async fn start_bot(app: AppHandle) -> Result<BotStatus, String> {
     state.push_log(format!("机器人已启动，正在监听账号 {} 的群消息…", account.id));
     let app2 = app.clone();
     let acc_id = account.id.clone();
+    let daemon2 = daemon.clone();
+    let stop2 = stop.clone();
     tauri::async_runtime::spawn(async move {
         bot::run(app2, daemon, acc_id, stop).await;
+    });
+    let app3 = app.clone();
+    let acc_id2 = account.id.clone();
+    tauri::async_runtime::spawn(async move {
+        schedules::run(app3, daemon2, acc_id2, stop2).await;
     });
     let guard = state.bot.lock().unwrap();
     Ok(guard.to_status())
@@ -763,6 +995,16 @@ pub fn run() {
             reset_builtin_rules,
             get_materials,
             delete_material,
+            get_groups,
+            refresh_groups,
+            set_group_enabled,
+            set_all_groups_enabled,
+            get_features,
+            set_feature,
+            set_all_features,
+            get_schedules,
+            create_schedule,
+            delete_schedule,
             get_settings,
             save_settings,
             get_app_info,

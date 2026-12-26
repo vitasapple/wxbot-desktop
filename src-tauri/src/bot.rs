@@ -11,6 +11,7 @@ use serde_json::{json, Value};
 use tauri::{AppHandle, Emitter, Manager};
 
 use crate::daemon::{enc, Daemon};
+use crate::features;
 use crate::materials::{now_secs, Material, MaterialStore};
 use crate::rules::{
     is_http_url, reply_type_label, render_template, strip_leading_mentions, value_at_path, ApiConfig,
@@ -461,28 +462,42 @@ async fn process_message(app: &AppHandle, daemon: &Daemon, account: &str, mid: &
         }
     }
 
-    // 设置 + 规则匹配（用大括号限定 state 的作用域，避免跨 await 持有）
-    let (settings, matched) = {
+    // 设置 / 群开关 / 规则 / 内置玩法 快照（用大括号限定 state 的作用域，避免跨 await 持有）
+    let (settings, rules, group_enabled, features_store) = {
         let state = app.state::<AppState>();
         let settings = state.settings.lock().unwrap().clone();
         let rules = state.rules.lock().unwrap().clone();
-        let mut hit: Option<(Rule, String)> = None;
-        for rule in &rules {
-            if let Some(keyword) = rule.matches(&text) {
-                hit = Some((rule.clone(), keyword));
-                break;
-            }
-        }
-        (settings, hit)
+        let features_store = state.features.lock().unwrap().clone();
+        let group_enabled = state.groups.lock().unwrap().is_enabled(thread);
+        (settings, rules, group_enabled, features_store)
     };
 
-    if settings.group_only && !is_group {
+    if is_group {
+        // 只有管理员在「群聊」页打开开关的群，机器人才会回复
+        if !group_enabled {
+            return;
+        }
+    } else if settings.group_only {
         return;
     }
 
-    let Some((rule, keyword)) = matched else {
+    // 关键词规则匹配（规则指定了适用群聊时，只在那些群生效）
+    let mut matched: Option<(Rule, String)> = None;
+    for rule in &rules {
+        if !rule.in_scope(thread) {
+            continue;
+        }
+        if let Some(keyword) = rule.matches(&text) {
+            matched = Some((rule.clone(), keyword));
+            break;
+        }
+    }
+    // 内置玩法优先于关键词规则（每个玩法在「内置玩法」页有独立开关）
+    let feature_hit = features::match_feature(&features_store, &text);
+
+    if matched.is_none() && feature_hit.is_none() {
         return;
-    };
+    }
 
     // 同一个会话的回复冷却，避免刷屏
     if settings.cooldown_ms > 0 {
@@ -500,6 +515,50 @@ async fn process_message(app: &AppHandle, daemon: &Daemon, account: &str, mid: &
             last.clear();
         }
     }
+
+    // 命中内置玩法：执行并回复
+    if let Some(hit) = feature_hit {
+        let reply = features::execute(app, daemon, account, thread, &sender, hit).await;
+        let outgoing = match &reply.action {
+            features::FeatureAction::Text(t) => Outgoing::Text(t.clone()),
+            features::FeatureAction::Image(url) => Outgoing::Media {
+                kind: "image".to_string(),
+                sources: vec![url.clone()],
+            },
+        };
+        let materials = {
+            let state = app.state::<AppState>();
+            let store = state.materials.lock().unwrap();
+            store.clone()
+        };
+        let result = send_outgoing(daemon, account, thread, mid, &outgoing, &materials).await;
+        let state = app.state::<AppState>();
+        match result {
+            Ok(()) => {
+                {
+                    let mut bot = state.bot.lock().unwrap();
+                    bot.handled += 1;
+                }
+                log(
+                    app,
+                    format!("命中内置玩法「{}」→ 已回复：{}", reply.title, brief_of(&outgoing)),
+                );
+            }
+            Err(e) => {
+                {
+                    let mut bot = state.bot.lock().unwrap();
+                    bot.last_error = e.clone();
+                }
+                log(app, format!("命中内置玩法「{}」但回复失败：{e}", reply.title));
+            }
+        }
+        let _ = &reply.id;
+        return;
+    }
+
+    let Some((rule, keyword)) = matched else {
+        return;
+    };
 
     let ctx = RenderCtx {
         keyword: &keyword,
@@ -1241,6 +1300,144 @@ async fn call_api(http: &reqwest::Client, api: &ApiConfig, ctx: &RenderCtx<'_>) 
     })
 }
 
+// ---------------------------------------------------------------------------
+// 定时发送：到点后按规则 / 素材生成内容并发到目标群
+// ---------------------------------------------------------------------------
+
+/// 执行一条到点的定时任务。Ok 返回结果摘要；Err 返回失败原因。
+pub async fn fire_schedule(
+    app: &AppHandle,
+    daemon: &Daemon,
+    account: &str,
+    sched: &crate::schedules::Schedule,
+) -> Result<String, String> {
+    let now = now_secs();
+    if now > sched.run_at.saturating_add(300) {
+        return Err("已错过定时时间（当时机器人没有运行），本次未发送".to_string());
+    }
+    let state = app.state::<AppState>();
+    let (rule, enabled_groups, materials) = {
+        let rule = if sched.kind == "rule" {
+            let rules = state.rules.lock().unwrap();
+            match rules.iter().find(|r| r.id == sched.rule_id) {
+                Some(r) => Some(r.clone()),
+                None => return Err("这条定时任务对应的回复规则已被删除".to_string()),
+            }
+        } else {
+            None
+        };
+        let enabled_groups: Vec<String> = {
+            let store = state.groups.lock().unwrap();
+            store
+                .items
+                .iter()
+                .filter(|g| g.enabled)
+                .map(|g| g.id.clone())
+                .collect()
+        };
+        let materials = state.materials.lock().unwrap().clone();
+        (rule, enabled_groups, materials)
+    };
+
+    // 目标群：没指定就所有已启用的群；指定了就取其中已启用的群
+    let mut threads: Vec<String> = if sched.groups.is_empty() {
+        match &rule {
+            Some(r) if !r.groups.is_empty() => r
+                .groups
+                .iter()
+                .filter(|g| enabled_groups.contains(g))
+                .cloned()
+                .collect(),
+            _ => enabled_groups.clone(),
+        }
+    } else {
+        sched
+            .groups
+            .iter()
+            .filter(|g| enabled_groups.contains(g))
+            .cloned()
+            .collect()
+    };
+    if let Some(r) = &rule {
+        threads.retain(|t| r.in_scope(t));
+    }
+    let mut seen = std::collections::HashSet::new();
+    threads.retain(|t| seen.insert(t.clone()));
+    if threads.is_empty() {
+        return Err("没有可发送的群：目标群都没启用机器人，或不在规则的「适用群聊」里".to_string());
+    }
+    if sched.kind == "forward" && materials.find(&sched.alias).is_none() {
+        return Err(format!("没有找到素材「{}」，可能已经被删除", sched.alias));
+    }
+
+    let mut ok = 0usize;
+    let mut errors: Vec<String> = Vec::new();
+    for thread in &threads {
+        let out = match &rule {
+            None => Outgoing::Forward {
+                alias: sched.alias.clone(),
+            },
+            Some(r) => {
+                let kw = r.keywords.first().cloned().unwrap_or_default();
+                let ctx = RenderCtx {
+                    keyword: &kw,
+                    text: &kw,
+                    sender: "wxbot",
+                    group: thread,
+                };
+                if r.action == "api" {
+                    match call_api(&daemon.http, &r.api, &ctx).await {
+                        Ok(o) => o,
+                        Err(e) => {
+                            let fb = r.api.fallback.trim().to_string();
+                            if fb.is_empty() {
+                                let gname = state.groups.lock().unwrap().name_of(thread);
+                                errors.push(format!("群「{gname}」接口调用失败：{e}"));
+                                continue;
+                            }
+                            Outgoing::Text(fb)
+                        }
+                    }
+                } else {
+                    match plan_static(r, &ctx) {
+                        Some(o) => o,
+                        None => {
+                            let gname = state.groups.lock().unwrap().name_of(thread);
+                            errors.push(format!("群「{gname}」：这条规则的回复内容为空"));
+                            continue;
+                        }
+                    }
+                }
+            }
+        };
+        let mid = format!("sched-{}-{}", sched.id, thread);
+        match send_outgoing(daemon, account, thread, &mid, &out, &materials).await {
+            Ok(()) => ok += 1,
+            Err(e) => {
+                let gname = state.groups.lock().unwrap().name_of(thread);
+                errors.push(format!("群「{gname}」：{e}"));
+            }
+        }
+    }
+    let total = threads.len();
+    if ok == 0 {
+        return Err(if errors.is_empty() {
+            "没有群发送成功".to_string()
+        } else {
+            errors.join("；")
+        });
+    }
+    {
+        let mut bot = state.bot.lock().unwrap();
+        bot.handled += ok as u64;
+    }
+    if errors.is_empty() {
+        Ok(format!("已发送到 {ok} 个群"))
+    } else {
+        Ok(format!("部分成功（{ok}/{total}）：{}", errors.join("；")))
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1386,6 +1583,7 @@ mod tests {
             action: "static".to_string(),
             match_mode: "contains".to_string(),
             keywords: vec!["资料".to_string()],
+            groups: Vec::new(),
             reply_type: "forward".to_string(),
             reply: String::new(),
             media: Default::default(),
@@ -1413,6 +1611,7 @@ mod tests {
             action: "static".to_string(),
             match_mode: "contains".to_string(),
             keywords: vec!["图".to_string()],
+            groups: Vec::new(),
             reply_type: "image".to_string(),
             reply: String::new(),
             media: crate::rules::MediaReply {

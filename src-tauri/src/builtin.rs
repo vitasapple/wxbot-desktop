@@ -18,6 +18,7 @@ fn task(
         action: "static".to_string(),
         match_mode: "contains".to_string(),
         keywords: keywords.iter().map(|k| k.to_string()).collect(),
+        groups: Vec::new(),
         reply_type: reply_type.to_string(),
         reply: reply.to_string(),
         media: MediaReply::default(),
@@ -39,15 +40,7 @@ pub fn builtin_rules() -> Vec<Rule> {
         "帮助菜单",
         &["帮助", "菜单"],
         "text",
-        "🐾 wxbot 关键词任务表\n发送以下关键词会自动回复：\n• 天气 → 示例回复\n• 群规 → 群规说明\n• 官网 → 项目链接\n• 名片 → 我的微信名片\n• 你好 → 打招呼\n更多关键词可由管理员在面板里添加～",
-    ));
-
-    list.push(task(
-        "weather",
-        "天气（示例）",
-        &["天气"],
-        "text",
-        "123",
+        "🐾 wxbot 关键词任务表\n发送以下关键词会自动回复：\n• 功能 → 查看已开启的内置玩法（天气、签到、运势、夸夸…）\n• 群规 → 群规说明\n• 官网 → 项目链接\n• 名片 → 我的微信名片\n• 你好 → 打招呼\n更多关键词和玩法可由管理员在面板里添加、开关～",
     ));
 
     list.push(task(
@@ -162,6 +155,7 @@ mod tests {
             action: "static".to_string(),
             match_mode: "contains".to_string(),
             keywords: vec!["自定义".to_string()],
+            groups: Vec::new(),
             reply_type: "text".to_string(),
             reply: "ok".to_string(),
             media: MediaReply::default(),
@@ -185,6 +179,14 @@ mod tests {
         let (merged, changed) = merge_builtin(Vec::new());
         assert!(changed);
         assert_eq!(merged.len(), builtin_rules().len());
+    }
+
+    #[test]
+    fn weather_sample_removed_and_help_mentions_features() {
+        let rules = builtin_rules();
+        assert!(!rules.iter().any(|r| r.id == "builtin-weather"));
+        let help = rules.iter().find(|r| r.id == "builtin-help").unwrap();
+        assert!(help.reply.contains("功能"));
     }
 
     #[test]

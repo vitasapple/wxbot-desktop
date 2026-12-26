@@ -19,6 +19,11 @@ const app = {
   overview: null,
   rules: [],
   materials: [],
+  groups: [],
+  features: [],
+  schedules: [],
+  scheduleTarget: null,
+  formGroups: { static: new Set(), api: new Set(), schedule: new Set() },
   settings: null,
   page: 'login',
   login: { active: false, generation: -1, timer: null },
@@ -81,6 +86,9 @@ function switchPage(page) {
     sec.classList.toggle('hidden', sec.id !== 'page-' + page);
   }
   $('content').scrollTop = 0;
+  if (page === 'groups') loadGroups();
+  if (page === 'features') loadFeatures();
+  if (page === 'schedules') loadSchedules();
 }
 
 $('nav').addEventListener('click', (event) => {
@@ -230,6 +238,8 @@ async function onLoginSuccess() {
       appendLog('机器人未自动启动：' + res.error);
     }
   }
+  // 登录后自动读一次群聊列表（失败了可以到「群聊」页手动点刷新）
+  refreshGroups();
 }
 
 $('btn-start-login').addEventListener('click', async () => {
@@ -328,6 +338,7 @@ function renderRules() {
   renderTasks();
   renderStaticRules();
   renderApiRules();
+  renderSchedules();
 }
 
 function splitKeywords(raw) {
@@ -339,6 +350,18 @@ function splitKeywords(raw) {
 
 async function persistRules() {
   return await call('save_rules', { rules: app.rules });
+}
+
+// 群 ID → 群名（用于显示规则「适用群聊」）
+function groupName(id) {
+  const g = (app.groups || []).find((x) => x.id === id);
+  return g ? g.name : id;
+}
+
+function scopeText(rule) {
+  const gs = rule.groups || [];
+  if (!gs.length) return '';
+  return '仅群：' + gs.map(groupName).join('、');
 }
 
 // 一条规则的简短摘要（列表和任务表共用）
@@ -411,6 +434,18 @@ function buildRuleItem(rule, buildMain) {
   main.className = 'rule-main';
   buildMain(main, rule);
   li.appendChild(main);
+
+  const later = document.createElement('button');
+  later.className = 'btn yellow small';
+  later.textContent = '⏰ 定时';
+  later.title = '设置日期和时间，到点自动发送这条回复';
+  later.addEventListener('click', () => {
+    const label = rule.builtin
+      ? `${rule.title || '内置任务'}「${(rule.keywords || []).join(' / ')}」`
+      : `关键词「${(rule.keywords || []).join(' / ')}」`;
+    openScheduleModal({ kind: 'rule', rule: rule.id, title: label });
+  });
+  li.appendChild(later);
 
   const del = document.createElement('button');
   del.className = 'btn danger small';
@@ -500,6 +535,18 @@ function renderTasks() {
     sw.appendChild(cb);
     sw.appendChild(slider);
     tdSwitch.appendChild(sw);
+    const later = document.createElement('button');
+    later.className = 'btn yellow small';
+    later.textContent = '⏰';
+    later.title = '定时发送这条内置任务';
+    later.addEventListener('click', () => {
+      openScheduleModal({
+        kind: 'rule',
+        rule: rule.id,
+        title: `${rule.title || '内置任务'}「${(rule.keywords || []).join(' / ')}」`,
+      });
+    });
+    tdSwitch.appendChild(later);
     tr.appendChild(tdSwitch);
 
     tbody.appendChild(tr);
@@ -575,6 +622,15 @@ function renderMaterials() {
 
     li.appendChild(main);
 
+    const later = document.createElement('button');
+    later.className = 'btn yellow small';
+    later.textContent = '⏰ 定时';
+    later.title = '设置日期和时间，到点自动把这个素材转发到群里';
+    later.addEventListener('click', () => {
+      openScheduleModal({ kind: 'forward', alias: m.alias, title: `素材「${m.alias}」` });
+    });
+    li.appendChild(later);
+
     const del = document.createElement('button');
     del.className = 'btn danger small';
     del.textContent = '删除';
@@ -608,7 +664,8 @@ function renderStaticRules() {
       const meta = document.createElement('div');
       meta.className = 'rule-meta';
       meta.appendChild(typeChip(rule));
-      meta.appendChild(document.createTextNode(`${MATCH_LABEL[rule.match] || rule.match} · ${ruleSummary(rule)}`));
+      const scope = scopeText(rule);
+      meta.appendChild(document.createTextNode(`${MATCH_LABEL[rule.match] || rule.match} · ${ruleSummary(rule)}${scope ? ' · ' + scope : ''}`));
       main.appendChild(meta);
     });
     list.appendChild(li);
@@ -686,6 +743,7 @@ $('static-form').addEventListener('submit', async (event) => {
     action: 'static',
     match: $('static-match').value,
     keywords: splitKeywords(rawKeywords),
+    groups: Array.from(app.formGroups.static),
     replyType: type,
     reply: '',
     media: { source: '' },
@@ -756,6 +814,8 @@ $('static-form').addEventListener('submit', async (event) => {
   $('static-card-id').value = '';
   $('static-fwd-alias').value = '';
   $('static-pick-hint').textContent = '';
+  app.formGroups.static.clear();
+  renderGroupPickers();
   refreshOverview();
 });
 
@@ -786,6 +846,8 @@ function renderApiRules() {
       parts.push(`${MATCH_LABEL[rule.match] || rule.match}`);
       parts.push(api.resultPath ? `取字段 ${api.resultPath}` : '用整段响应');
       if (api.fallback) parts.push(`兜底：${api.fallback}`);
+      const scope = scopeText(rule);
+      if (scope) parts.push(scope);
       meta2.textContent = parts.join(' · ');
       main.appendChild(meta2);
     });
@@ -812,6 +874,7 @@ $('api-form').addEventListener('submit', async (event) => {
     action: 'api',
     match: $('api-match').value,
     keywords: splitKeywords(rawKeywords),
+    groups: Array.from(app.formGroups.api),
     replyType: 'text',
     reply: '',
     media: { source: '' },
@@ -842,7 +905,459 @@ $('api-form').addEventListener('submit', async (event) => {
   $('api-body').value = '';
   $('api-result-path').value = '';
   $('api-fallback').value = '';
+  app.formGroups.api.clear();
+  renderGroupPickers();
   refreshOverview();
+});
+
+// ---------------------------------------------------------------------------
+// 群聊管理（读出所有群 + 每群是否启用机器人）
+// ---------------------------------------------------------------------------
+
+async function loadGroups() {
+  const res = await call('get_groups');
+  if (!res.ok) return;
+  app.groups = Array.isArray(res.data) ? res.data : [];
+  renderGroups();
+  renderGroupPickers();
+  renderRules();
+}
+
+function applyGroups(data) {
+  if (!Array.isArray(data)) return;
+  app.groups = data;
+  renderGroups();
+  renderGroupPickers();
+  renderRules();
+}
+
+function renderGroups() {
+  const list = $('group-list');
+  if (!list) return;
+  list.innerHTML = '';
+  const groups = app.groups || [];
+  $('groups-empty').classList.toggle('hidden', groups.length > 0);
+  const enabledCount = groups.filter((g) => g.enabled).length;
+  $('groups-summary').textContent = groups.length
+    ? `共 ${groups.length} 个群聊，已启用 ${enabledCount} 个；未启用的群机器人完全不会回复。`
+    : '';
+  for (const g of groups) {
+    const li = document.createElement('li');
+    li.className = 'rule-item' + (g.enabled ? '' : ' disabled');
+
+    const sw = document.createElement('label');
+    sw.className = 'switch';
+    sw.title = g.enabled ? '点击停用' : '点击启用';
+    const cb = document.createElement('input');
+    cb.type = 'checkbox';
+    cb.checked = !!g.enabled;
+    cb.addEventListener('change', async () => {
+      cb.disabled = true;
+      const res = await call('set_group_enabled', { id: g.id, name: g.name, enabled: cb.checked });
+      if (!res.ok) {
+        cb.checked = !cb.checked;
+        cb.disabled = false;
+        $('groups-hint').textContent = '保存失败：' + res.error;
+        return;
+      }
+      $('groups-hint').textContent = '';
+      applyGroups(res.data);
+    });
+    const slider = document.createElement('span');
+    slider.className = 'slider';
+    sw.appendChild(cb);
+    sw.appendChild(slider);
+    li.appendChild(sw);
+
+    const main = document.createElement('div');
+    main.className = 'rule-main';
+    const name = document.createElement('div');
+    name.className = 'rule-kw';
+    const chip = document.createElement('span');
+    chip.className = 'kw-chip';
+    chip.textContent = g.name || g.id;
+    name.appendChild(chip);
+    main.appendChild(name);
+    const meta = document.createElement('div');
+    meta.className = 'rule-meta';
+    meta.textContent =
+      (g.enabled ? '✅ 已启用机器人，会在本群自动回复' : '⏸ 未启用，机器人在本群保持沉默') + ' · 群 ID：' + g.id;
+    main.appendChild(meta);
+    li.appendChild(main);
+    list.appendChild(li);
+  }
+}
+
+async function refreshGroups() {
+  const hint = $('groups-hint');
+  const btn = $('btn-refresh-groups');
+  if (!hint || !btn) return;
+  hint.textContent = '正在读取群聊列表（会先从微信同步一次群目录，可能要几秒）…';
+  btn.disabled = true;
+  const res = await call('refresh_groups');
+  btn.disabled = false;
+  if (!res.ok) {
+    hint.textContent = '读取群聊失败：' + res.error;
+    return;
+  }
+  applyGroups(res.data);
+  hint.textContent = app.groups.length
+    ? `✓ 已读取 ${app.groups.length} 个群聊`
+    : '没有读到群聊：确认这个微信号已经加入了群、登录正常后再试一次';
+}
+
+async function setAllGroups(enabled) {
+  if (enabled && !window.confirm('确定对全部群聊开启机器人吗？开启后机器人在每个群都会按规则回复。')) return;
+  const res = await call('set_all_groups_enabled', { enabled });
+  if (!res.ok) {
+    $('groups-hint').textContent = '保存失败：' + res.error;
+    return;
+  }
+  applyGroups(res.data);
+  $('groups-hint').textContent = enabled ? '✓ 已开启全部群聊' : '✓ 已关闭全部群聊';
+}
+
+$('btn-refresh-groups').addEventListener('click', refreshGroups);
+$('btn-groups-all-on').addEventListener('click', () => setAllGroups(true));
+$('btn-groups-all-off').addEventListener('click', () => setAllGroups(false));
+
+// 规则表单里的「适用群聊」多选
+function renderGroupPickers() {
+  const cfgs = [
+    ['static-groups', app.formGroups.static],
+    ['api-groups', app.formGroups.api],
+    ['schedule-groups', app.formGroups.schedule],
+  ];
+  for (const [boxId, selected] of cfgs) {
+    const box = $(boxId);
+    if (!box) continue;
+    // 只保留仍然存在的群
+    for (const id of Array.from(selected)) {
+      if (!(app.groups || []).some((g) => g.id === id)) selected.delete(id);
+    }
+    box.innerHTML = '';
+    if (!app.groups.length) {
+      const empty = document.createElement('span');
+      empty.className = 'muted';
+      empty.textContent = '还没有群列表：先去「群聊」页点「🔄 刷新群列表」';
+      box.appendChild(empty);
+      continue;
+    }
+    for (const g of app.groups) {
+      const label = document.createElement('label');
+      label.className = 'group-chip' + (selected.has(g.id) ? ' on' : '');
+      const cb = document.createElement('input');
+      cb.type = 'checkbox';
+      cb.checked = selected.has(g.id);
+      cb.addEventListener('change', () => {
+        if (cb.checked) selected.add(g.id);
+        else selected.delete(g.id);
+        label.classList.toggle('on', cb.checked);
+      });
+      const span = document.createElement('span');
+      span.textContent = g.name + (g.enabled ? '' : '（未启用）');
+      label.appendChild(cb);
+      label.appendChild(span);
+      box.appendChild(label);
+    }
+  }
+}
+
+// ---------------------------------------------------------------------------
+// 内置玩法 & 常用功能（每个功能单独开关）
+// ---------------------------------------------------------------------------
+
+async function loadFeatures() {
+  const res = await call('get_features');
+  if (!res.ok) return;
+  app.features = Array.isArray(res.data) ? res.data : [];
+  renderFeatures();
+}
+
+function applyFeatures(data) {
+  if (!Array.isArray(data)) return;
+  app.features = data;
+  renderFeatures();
+}
+
+function renderFeatureList(listId, items) {
+  const list = $(listId);
+  if (!list) return;
+  list.innerHTML = '';
+  if (!items.length) {
+    const li = document.createElement('li');
+    li.className = 'muted';
+    li.textContent = '暂无';
+    list.appendChild(li);
+    return;
+  }
+  for (const f of items) {
+    const li = document.createElement('li');
+    li.className = 'rule-item';
+
+    const sw = document.createElement('label');
+    sw.className = 'switch';
+    sw.title = f.enabled ? '点击关闭' : '点击开启';
+    const cb = document.createElement('input');
+    cb.type = 'checkbox';
+    cb.checked = !!f.enabled;
+    cb.addEventListener('change', async () => {
+      cb.disabled = true;
+      const res = await call('set_feature', { id: f.id, enabled: cb.checked });
+      if (!res.ok) {
+        cb.checked = !cb.checked;
+        cb.disabled = false;
+        $('features-hint').textContent = '保存失败：' + res.error;
+        return;
+      }
+      applyFeatures(res.data);
+    });
+    const slider = document.createElement('span');
+    slider.className = 'slider';
+    sw.appendChild(cb);
+    sw.appendChild(slider);
+    li.appendChild(sw);
+
+    const emoji = document.createElement('div');
+    emoji.className = 'feat-emoji';
+    emoji.textContent = f.emoji || '✨';
+    li.appendChild(emoji);
+
+    const main = document.createElement('div');
+    main.className = 'rule-main';
+
+    const name = document.createElement('div');
+    name.className = 'feat-name';
+    name.appendChild(document.createTextNode(f.name || f.id));
+    const badge = document.createElement('span');
+    badge.className = 'feat-badge' + (f.online ? ' online' : '');
+    badge.textContent = f.online ? '联网' : '本地';
+    name.appendChild(badge);
+    main.appendChild(name);
+
+    const desc = document.createElement('div');
+    desc.className = 'feat-desc';
+    desc.textContent = f.desc || '';
+    main.appendChild(desc);
+
+    const kw = document.createElement('div');
+    kw.className = 'feat-kw';
+    const kwLabel = document.createElement('span');
+    kwLabel.className = 'feat-kw-label';
+    kwLabel.textContent = '发送：';
+    kw.appendChild(kwLabel);
+    for (const k of f.keywords || []) {
+      const c = document.createElement('span');
+      c.className = 'kw-chip';
+      c.textContent = k;
+      kw.appendChild(c);
+    }
+    main.appendChild(kw);
+
+    const ex = document.createElement('div');
+    ex.className = 'feat-example';
+    ex.textContent = '示例：' + (f.example || '');
+    main.appendChild(ex);
+
+    li.appendChild(main);
+    list.appendChild(li);
+  }
+}
+
+function renderFeatures() {
+  const all = app.features || [];
+  const tools = all.filter((f) => f.category === 'tool');
+  const funs = all.filter((f) => f.category === 'fun');
+  renderFeatureList('features-tool-list', tools);
+  renderFeatureList('features-fun-list', funs);
+  const count = (arr) => `${arr.filter((f) => f.enabled).length}/${arr.length} 已开启`;
+  $('features-tool-count').textContent = count(tools);
+  $('features-fun-count').textContent = count(funs);
+  const totalOn = all.filter((f) => f.enabled).length;
+  $('features-hint').textContent = all.length
+    ? totalOn
+      ? `已开启 ${totalOn} 个玩法；只在「群聊」页已启用的群里回复。`
+      : '目前全部关闭。打开对应开关即可启用该玩法，默认关闭不会打扰群聊。'
+    : '';
+}
+
+async function setAllFeatures(enabled) {
+  if (enabled && !window.confirm('确定开启全部内置玩法吗？所有群聊里发对应关键词都会触发。')) return;
+  const res = await call('set_all_features', { enabled });
+  if (!res.ok) {
+    $('features-hint').textContent = '保存失败：' + res.error;
+    return;
+  }
+  applyFeatures(res.data);
+}
+
+$('btn-features-all-on').addEventListener('click', () => setAllFeatures(true));
+$('btn-features-all-off').addEventListener('click', () => setAllFeatures(false));
+
+// ---------------------------------------------------------------------------
+// 定时发送（给已保存的消息设置日期 + 时间，到点自动发送）
+// ---------------------------------------------------------------------------
+
+function pad2(n) {
+  return String(n).padStart(2, '0');
+}
+
+function fmtDateTime(secs) {
+  if (!secs) return '-';
+  const d = new Date(secs * 1000);
+  return `${d.getFullYear()}-${pad2(d.getMonth() + 1)}-${pad2(d.getDate())} ${pad2(d.getHours())}:${pad2(d.getMinutes())}`;
+}
+
+function fmtRemain(secs) {
+  const diff = secs - Math.floor(Date.now() / 1000);
+  if (diff <= 0) return '即将发送';
+  if (diff < 60) return `${diff} 秒后`;
+  if (diff < 3600) return `${Math.round(diff / 60)} 分钟后`;
+  if (diff < 86400) return `${(diff / 3600).toFixed(1).replace(/\.0$/, '')} 小时后`;
+  return `${(diff / 86400).toFixed(1).replace(/\.0$/, '')} 天后`;
+}
+
+async function loadSchedules() {
+  const res = await call('get_schedules');
+  if (!res.ok) return;
+  app.schedules = Array.isArray(res.data) ? res.data : [];
+  renderSchedules();
+}
+
+function renderSchedules() {
+  const list = $('schedule-list');
+  if (!list) return;
+  list.innerHTML = '';
+  const items = app.schedules || [];
+  $('schedules-empty').classList.toggle('hidden', items.length > 0);
+  const pending = items.filter((x) => !x.done).length;
+  $('schedule-count').textContent = items.length ? `待发送 ${pending} · 已处理 ${items.length - pending}` : '';
+
+  for (const s of items) {
+    const li = document.createElement('li');
+    li.className = 'rule-item' + (s.done ? ' disabled' : '');
+
+    const main = document.createElement('div');
+    main.className = 'rule-main';
+
+    const kw = document.createElement('div');
+    kw.className = 'rule-kw';
+    const chip = document.createElement('span');
+    chip.className = 'kw-chip';
+    chip.textContent = s.title || '定时发送';
+    kw.appendChild(chip);
+    const rule = s.kind === 'rule' ? (app.rules || []).find((r) => r.id === s.ruleId) : null;
+    if (rule) {
+      kw.appendChild(typeChip(rule));
+    } else if (s.kind === 'forward') {
+      const fchip = document.createElement('span');
+      fchip.className = 'type-chip forward';
+      fchip.textContent = '合并转发';
+      kw.appendChild(fchip);
+    }
+    main.appendChild(kw);
+
+    const meta = document.createElement('div');
+    meta.className = 'rule-meta';
+    meta.textContent = `⏰ ${fmtDateTime(s.runAt)} · ${s.groups && s.groups.length ? '发到：' + s.groups.map(groupName).join('、') : '发到：所有已启用的群'}`;
+    main.appendChild(meta);
+
+    const status = document.createElement('div');
+    status.className = 'rule-meta';
+    if (!s.done) {
+      status.textContent = `待发送 · ${fmtRemain(s.runAt)}（需要机器人处于「运行中」）`;
+    } else if (s.lastError) {
+      status.textContent = `❌ 发送失败（${fmtDateTime(s.sentAt)}）：${s.lastError}`;
+    } else {
+      status.textContent = `✅ 已发送（${fmtDateTime(s.sentAt)}）`;
+    }
+    main.appendChild(status);
+    li.appendChild(main);
+
+    const del = document.createElement('button');
+    del.className = 'btn danger small';
+    del.textContent = '删除';
+    del.addEventListener('click', async () => {
+      const tip = s.done ? '确定删除这条定时记录吗？' : '确定删除这条还未发送的定时任务吗？';
+      if (!window.confirm(tip)) return;
+      const res = await call('delete_schedule', { id: s.id });
+      if (!res.ok) {
+        $('schedules-hint').textContent = '删除失败：' + res.error;
+        return;
+      }
+      app.schedules = Array.isArray(res.data) ? res.data : [];
+      renderSchedules();
+    });
+    li.appendChild(del);
+    list.appendChild(li);
+  }
+}
+
+function openScheduleModal(target) {
+  app.scheduleTarget = target;
+  $('schedule-target-desc').textContent = '定时发送：' + target.title;
+  const d = new Date(Date.now() + 10 * 60 * 1000);
+  $('schedule-date').value = `${d.getFullYear()}-${pad2(d.getMonth() + 1)}-${pad2(d.getDate())}`;
+  $('schedule-time').value = `${pad2(d.getHours())}:${pad2(d.getMinutes())}`;
+  app.formGroups.schedule.clear();
+  const enabled = (app.groups || []).filter((g) => g.enabled).length;
+  $('schedule-hint').textContent = enabled
+    ? ''
+    : '提示：还没有启用机器人的群，请先到「群聊」页打开至少一个群的开关。';
+  renderGroupPickers();
+  $('schedule-modal').classList.remove('hidden');
+}
+
+function closeScheduleModal() {
+  $('schedule-modal').classList.add('hidden');
+  app.scheduleTarget = null;
+}
+
+$('schedule-close').addEventListener('click', closeScheduleModal);
+$('schedule-cancel').addEventListener('click', closeScheduleModal);
+$('schedule-modal').addEventListener('click', (event) => {
+  if (event.target === $('schedule-modal')) closeScheduleModal();
+});
+
+$('schedule-save').addEventListener('click', async () => {
+  const target = app.scheduleTarget;
+  if (!target) return;
+  const date = $('schedule-date').value;
+  const time = $('schedule-time').value;
+  if (!date || !time) {
+    $('schedule-hint').textContent = '请选择发送日期和时间';
+    return;
+  }
+  const ms = new Date(`${date}T${time}:00`).getTime();
+  if (!Number.isFinite(ms)) {
+    $('schedule-hint').textContent = '日期或时间格式不对';
+    return;
+  }
+  const at = Math.floor(ms / 1000);
+  if (at <= Math.floor(Date.now() / 1000) + 2) {
+    $('schedule-hint').textContent = '定时时间要晚于现在，请重新选择日期和时间';
+    return;
+  }
+  const btn = $('schedule-save');
+  btn.disabled = true;
+  const res = await call('create_schedule', {
+    kind: target.kind,
+    rule: target.rule || '',
+    alias: target.alias || '',
+    title: target.title,
+    at,
+    groups: Array.from(app.formGroups.schedule),
+  });
+  btn.disabled = false;
+  if (!res.ok) {
+    $('schedule-hint').textContent = '保存失败：' + res.error;
+    return;
+  }
+  app.schedules = Array.isArray(res.data) ? res.data : [];
+  closeScheduleModal();
+  switchPage('schedules');
+  renderSchedules();
+  $('schedules-hint').textContent = `✓ 已添加定时任务，将在 ${fmtDateTime(at)} 发送`;
 });
 
 // ---------------------------------------------------------------------------
@@ -919,6 +1434,20 @@ listen('bot-log', (event) => {
   if (text.indexOf('已回复') >= 0 || text.indexOf('失败') >= 0) refreshOverview();
   // 私聊里 存% / 删% 之后，刷新素材列表
   if (text.indexOf('素材「') >= 0) loadMaterials();
+  // 群开关 / 群列表变化后刷新群聊页
+  if (text.indexOf('已读取群聊') >= 0 || text.indexOf('已启用机器人') >= 0 || text.indexOf('已停用机器人') >= 0 || text.indexOf('全部群聊') >= 0) {
+    loadGroups();
+  }
+  // 玩法开关变化后刷新内置玩法页（命中玩法的回复日志不重复刷新）
+  if (text.indexOf('内置玩法') >= 0 && (text.indexOf('已开启') >= 0 || text.indexOf('已关闭') >= 0)) {
+    loadFeatures();
+  }
+  // 定时任务添加 / 到点发送 / 删除后刷新定时列表
+  if (text.indexOf('定时任务') >= 0) loadSchedules();
+});
+
+listen('schedule-updated', () => {
+  loadSchedules();
 });
 
 listen('bot-status', () => {
@@ -927,8 +1456,12 @@ listen('bot-status', () => {
 
 (async function init() {
   await refreshOverview();
+  renderGroupPickers();
+  await loadGroups();
   await loadRules();
   await loadMaterials();
+  await loadFeatures();
+  await loadSchedules();
   await loadSettings();
   await loadAppInfo();
   const logs = await call('get_logs');

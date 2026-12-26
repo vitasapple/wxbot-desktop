@@ -124,6 +124,9 @@ pub struct Rule {
     pub match_mode: String,
     #[serde(default)]
     pub keywords: Vec<String>,
+    /// 适用群聊：空 = 所有已启用机器人的群；填了群 ID 就只在这些群生效
+    #[serde(default)]
+    pub groups: Vec<String>,
     /// 固定回复类型：text 文本 / image 图片（可多条）/ link 链接 / card 名片 / forward 合并转发（折叠消息）
     #[serde(rename = "replyType", alias = "reply_type", default)]
     pub reply_type: String,
@@ -200,6 +203,17 @@ impl Rule {
             .collect();
         if self.keywords.is_empty() {
             return Err(format!("第 {} 条规则：关键词不能为空", index + 1));
+        }
+        // 适用群聊：只保留合法群 ID 并去重
+        {
+            let mut seen = std::collections::HashSet::new();
+            self.groups = self
+                .groups
+                .into_iter()
+                .map(|g| g.trim().to_string())
+                .filter(|g| !g.is_empty() && g.ends_with("@chatroom"))
+                .filter(|g| seen.insert(g.clone()))
+                .collect();
         }
         if self.action.trim().is_empty() {
             self.action = "static".to_string();
@@ -320,6 +334,11 @@ impl Rule {
             self.id = new_id();
         }
         Ok(self)
+    }
+
+    /// 这条规则是否适用于某个会话：没有指定群聊时对所有已启用的群生效。
+    pub fn in_scope(&self, thread: &str) -> bool {
+        self.groups.is_empty() || self.groups.iter().any(|g| g == thread)
     }
 
     /// 判断消息文本是否命中；命中则返回命中的关键词/匹配片段。
@@ -458,6 +477,7 @@ mod tests {
             action: action.to_string(),
             match_mode: "contains".to_string(),
             keywords: vec!["天气".to_string()],
+            groups: Vec::new(),
             reply_type: "text".to_string(),
             reply: String::new(),
             media: MediaReply::default(),
@@ -490,6 +510,19 @@ mod tests {
             fallback: String::new(),
         };
         r
+    }
+
+    #[test]
+    fn groups_scope_and_normalize() {
+        let mut r = rule("contains", &["天气"], "123");
+        // 没指定群：对所有群生效
+        assert!(r.in_scope("a@chatroom"));
+        r.groups = vec![" a@chatroom ".to_string(), "b@chatroom".to_string(), "a@chatroom".to_string(), "bad".to_string()];
+        let ok = r.normalized(0).unwrap();
+        assert_eq!(ok.groups, vec!["a@chatroom".to_string(), "b@chatroom".to_string()]);
+        assert!(ok.in_scope("a@chatroom"));
+        assert!(ok.in_scope("b@chatroom"));
+        assert!(!ok.in_scope("c@chatroom"));
     }
 
     #[test]
