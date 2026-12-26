@@ -597,7 +597,7 @@ mod tests {
         // 素材名称为空 → 报错
         assert!(f.clone().normalized(0).is_err());
         f.forward.alias = " 资料 ".to_string();
-        let ok = f.normalized(0).unwrap();
+        let ok = f.clone().normalized(0).unwrap();
         assert_eq!(ok.forward.alias, "资料");
         // 误写成「%资料」也自动去掉前导 %
         f.forward.alias = "%资料".to_string();
