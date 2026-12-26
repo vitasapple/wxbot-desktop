@@ -18,6 +18,7 @@ const MEDIA_CFG = {
 const app = {
   overview: null,
   rules: [],
+  materials: [],
   settings: null,
   page: 'login',
   login: { active: false, generation: -1, timer: null },
@@ -313,7 +314,7 @@ function defaultLink() {
 }
 
 function defaultForward() {
-  return { source: '', search: '', count: 5, title: '', note: '' };
+  return { alias: '' };
 }
 
 async function loadRules() {
@@ -369,13 +370,7 @@ function ruleSummary(rule) {
   }
   if (type === 'forward') {
     const f = rule.forward || defaultForward();
-    const count = parseInt(f.count, 10) || 5;
-    const parts = [];
-    parts.push(`合并转发最多 ${count} 条`);
-    if (f.source) parts.push(`来源 ${f.source}`);
-    if (f.search) parts.push(`关键词「${f.search}」`);
-    if (f.title) parts.push(`标题「${f.title}」`);
-    return parts.join(' · ');
+    return f.alias ? `转发素材「${f.alias}」` : '（未填素材名称）';
   }
   return rule.reply || '';
 }
@@ -525,6 +520,79 @@ $('btn-reset-builtin').addEventListener('click', async () => {
   renderRules();
 });
 
+// ----- 已保存的素材（聊天记录 / 折叠消息） -----
+
+async function loadMaterials() {
+  const res = await call('get_materials');
+  if (!res.ok) return;
+  app.materials = Array.isArray(res.data) ? res.data : [];
+  renderMaterials();
+}
+
+function formatSavedAt(secs) {
+  if (!secs) return '';
+  const d = new Date(secs * 1000);
+  const pad = (n) => String(n).padStart(2, '0');
+  return `${pad(d.getMonth() + 1)}-${pad(d.getDate())} ${pad(d.getHours())}:${pad(d.getMinutes())}`;
+}
+
+function renderMaterials() {
+  const list = $('material-list');
+  if (!list) return;
+  list.innerHTML = '';
+  const items = app.materials || [];
+  $('material-empty').classList.toggle('hidden', items.length > 0);
+  $('material-count').textContent = `${items.length} 个`;
+
+  for (const m of items) {
+    const li = document.createElement('li');
+    li.className = 'rule-item';
+
+    const main = document.createElement('div');
+    main.className = 'rule-main';
+
+    const kw = document.createElement('div');
+    kw.className = 'rule-kw';
+    const chip = document.createElement('span');
+    chip.className = 'kw-chip';
+    chip.textContent = m.alias || '';
+    kw.appendChild(chip);
+    main.appendChild(kw);
+
+    const meta = document.createElement('div');
+    meta.className = 'rule-meta';
+    const parts = [];
+    if (m.savedAt) parts.push(`保存于 ${formatSavedAt(m.savedAt)}`);
+    if (m.count) parts.push(`共 ${m.count} 条`);
+    parts.push(m.title || '聊天记录');
+    meta.textContent = parts.join(' · ');
+    main.appendChild(meta);
+
+    const preview = document.createElement('div');
+    preview.className = 'rule-meta';
+    preview.textContent = m.preview || '（没有文字预览）';
+    main.appendChild(preview);
+
+    li.appendChild(main);
+
+    const del = document.createElement('button');
+    del.className = 'btn danger small';
+    del.textContent = '删除';
+    del.addEventListener('click', async () => {
+      if (!window.confirm(`确定删除素材「${m.alias}」吗？引用它的合并转发规则会转发失败。`)) return;
+      const res = await call('delete_material', { alias: m.alias });
+      if (!res.ok) {
+        alert('删除失败：' + res.error);
+        return;
+      }
+      app.materials = Array.isArray(res.data) ? res.data : [];
+      renderMaterials();
+    });
+    li.appendChild(del);
+    list.appendChild(li);
+  }
+}
+
 // ----- 固定回复 -----
 
 function renderStaticRules() {
@@ -663,19 +731,9 @@ $('static-form').addEventListener('submit', async (event) => {
       return;
     }
   } else if (type === 'forward') {
-    let count = parseInt($('static-fwd-count').value, 10);
-    if (!Number.isFinite(count)) count = 5;
-    count = Math.min(50, Math.max(1, count));
-    $('static-fwd-count').value = count;
-    rule.forward = {
-      source: $('static-fwd-source').value.trim(),
-      search: $('static-fwd-search').value.trim(),
-      count,
-      title: $('static-fwd-title').value.trim(),
-      note: $('static-fwd-note').value.trim(),
-    };
-    if (!rule.forward.source && !rule.forward.search) {
-      $('static-error').textContent = '合并转发至少要填「来源会话 ID」或「筛选关键词」其中一个';
+    rule.forward = { alias: $('static-fwd-alias').value.trim() };
+    if (!rule.forward.alias) {
+      $('static-error').textContent = '请填写素材名称（先私聊机器人，引用聊天记录卡片并发送 存%名称 保存素材）';
       return;
     }
   }
@@ -696,11 +754,7 @@ $('static-form').addEventListener('submit', async (event) => {
   $('static-link-desc').value = '';
   $('static-link-thumb').value = '';
   $('static-card-id').value = '';
-  $('static-fwd-source').value = '';
-  $('static-fwd-search').value = '';
-  $('static-fwd-count').value = '5';
-  $('static-fwd-title').value = '';
-  $('static-fwd-note').value = '';
+  $('static-fwd-alias').value = '';
   $('static-pick-hint').textContent = '';
   refreshOverview();
 });
@@ -863,6 +917,8 @@ listen('bot-log', (event) => {
   const text = (event.payload && event.payload.text) || '';
   appendLog(text);
   if (text.indexOf('已回复') >= 0 || text.indexOf('失败') >= 0) refreshOverview();
+  // 私聊里 存% / 删% 之后，刷新素材列表
+  if (text.indexOf('素材「') >= 0) loadMaterials();
 });
 
 listen('bot-status', () => {
@@ -872,6 +928,7 @@ listen('bot-status', () => {
 (async function init() {
   await refreshOverview();
   await loadRules();
+  await loadMaterials();
   await loadSettings();
   await loadAppInfo();
   const logs = await call('get_logs');

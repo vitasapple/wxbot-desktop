@@ -4,6 +4,7 @@
 mod bot;
 mod builtin;
 mod daemon;
+mod materials;
 mod rules;
 mod settings;
 
@@ -19,6 +20,7 @@ use serde_json::{json, Value};
 use tauri::{AppHandle, Manager, State};
 
 use crate::daemon::{AccountInfo, Daemon};
+use crate::materials::{load_materials, write_materials, Material, MaterialStore};
 use crate::rules::{load_rules as load_rules_file, save_rules as write_rules_file, Rule};
 use crate::settings::{load_settings, save_settings as write_settings_file, Settings};
 
@@ -70,6 +72,8 @@ pub struct AppState {
     pub rules_path: PathBuf,
     pub settings: Mutex<Settings>,
     pub settings_path: PathBuf,
+    pub materials: Mutex<MaterialStore>,
+    pub materials_path: PathBuf,
     pub login: Mutex<Option<LoginSession>>,
     pub bot: Mutex<BotControl>,
     pub logs: Mutex<VecDeque<LogItem>>,
@@ -83,7 +87,9 @@ impl AppState {
         let _ = std::fs::create_dir_all(&dir);
         let rules_path = dir.join("rules.json");
         let settings_path = dir.join("settings.json");
+        let materials_path = dir.join("materials.json");
         let settings = load_settings(&settings_path);
+        let materials = load_materials(&materials_path);
         // 读取已保存的规则，并把「内置关键词任务表」合并进来（缺失的补上、文案跟随版本更新、保留用户开关）
         let saved = if rules_path.exists() {
             load_rules_file(&rules_path)
@@ -100,6 +106,8 @@ impl AppState {
             rules_path,
             settings: Mutex::new(settings),
             settings_path,
+            materials: Mutex::new(materials),
+            materials_path,
             login: Mutex::new(None),
             bot: Mutex::new(BotControl::default()),
             logs: Mutex::new(VecDeque::new()),
@@ -584,6 +592,29 @@ fn reset_builtin_rules(app: AppHandle) -> Result<Vec<Rule>, String> {
 }
 
 // ---------------------------------------------------------------------------
+// 聊天记录素材（私聊引用卡片发 存%名称 保存的合并转发素材）
+// ---------------------------------------------------------------------------
+
+#[tauri::command]
+fn get_materials(state: State<AppState>) -> Vec<Material> {
+    state.materials.lock().unwrap().sorted()
+}
+
+/// 删除一个素材：返回删除后的素材列表（按保存时间从新到旧）。
+#[tauri::command]
+fn delete_material(app: AppHandle, alias: String) -> Result<Vec<Material>, String> {
+    let state = app.state::<AppState>();
+    let mut store = state.materials.lock().unwrap();
+    let mut next = store.clone();
+    if !next.remove(&alias) {
+        return Err(format!("没有找到素材「{}」", alias.trim()));
+    }
+    write_materials(&state.materials_path, &next)?;
+    *store = next;
+    Ok(store.sorted())
+}
+
+// ---------------------------------------------------------------------------
 // 设置与关于
 // ---------------------------------------------------------------------------
 
@@ -730,6 +761,8 @@ pub fn run() {
             get_rules,
             save_rules,
             reset_builtin_rules,
+            get_materials,
+            delete_material,
             get_settings,
             save_settings,
             get_app_info,

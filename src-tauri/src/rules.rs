@@ -100,25 +100,14 @@ pub struct CardReply {
     pub contact_id: String,
 }
 
-/// 合并转发（聊天记录卡片 / 折叠消息）：把机器人本地已保存的多条消息打包成一张卡片转发。
+/// 合并转发（聊天记录卡片 / 折叠消息）：把私聊引用保存的素材卡片原样转发到群里。
+/// 素材由管理员私聊机器人，引用一张聊天记录卡片并发送 `存%名称` 保存；`删%名称` 或在软件里删除。
 #[derive(Serialize, Deserialize, Clone, Debug, Default)]
 #[serde(rename_all = "camelCase")]
 pub struct ForwardReply {
-    /// 来源会话 ID（如 123456@chatroom）；留空则在全部会话里按关键词搜索
+    /// 素材名称（对应私聊里 `存%名称` 的名称，如 资料）
     #[serde(default)]
-    pub source: String,
-    /// 筛选关键词（消息文本包含它才算）；留空则取来源会话最近的消息
-    #[serde(default)]
-    pub search: String,
-    /// 最多打包多少条（1~50，默认 5）
-    #[serde(default)]
-    pub count: u32,
-    /// 聊天记录卡片的标题（可选，留空用微信默认标题）
-    #[serde(default)]
-    pub title: String,
-    /// 转发后附加的末尾留言（可选）
-    #[serde(default)]
-    pub note: String,
+    pub alias: String,
 }
 
 #[derive(Serialize, Deserialize, Clone, Debug)]
@@ -285,17 +274,11 @@ impl Rule {
                     }
                 }
                 "forward" => {
-                    self.forward.source = self.forward.source.trim().to_string();
-                    self.forward.search = self.forward.search.trim().to_string();
-                    self.forward.title = self.forward.title.trim().to_string();
-                    self.forward.note = self.forward.note.trim().to_string();
-                    if self.forward.count == 0 {
-                        self.forward.count = 5;
-                    }
-                    self.forward.count = self.forward.count.clamp(1, 50);
-                    if self.forward.source.is_empty() && self.forward.search.is_empty() {
+                    let alias = self.forward.alias.trim().trim_start_matches('%').trim().to_string();
+                    self.forward.alias = alias;
+                    if self.forward.alias.is_empty() {
                         return Err(format!(
-                            "第 {} 条规则：合并转发至少要填「来源会话 ID」或「筛选关键词」其中一个",
+                            "第 {} 条规则：请填写素材名称（先私聊机器人，引用一张聊天记录卡片并发送 存%名称 来保存素材）",
                             index + 1
                         ));
                     }
@@ -611,13 +594,14 @@ mod tests {
     fn normalize_forward_rules() {
         let mut f = base_rule("static");
         f.reply_type = "forward".to_string();
-        // 来源会话和筛选关键词都为空 → 报错
+        // 素材名称为空 → 报错
         assert!(f.clone().normalized(0).is_err());
-        f.forward.search = " 资料 ".to_string();
-        f.forward.count = 0;
+        f.forward.alias = " 资料 ".to_string();
         let ok = f.normalized(0).unwrap();
-        assert_eq!(ok.forward.search, "资料");
-        assert_eq!(ok.forward.count, 5);
+        assert_eq!(ok.forward.alias, "资料");
+        // 误写成「%资料」也自动去掉前导 %
+        f.forward.alias = "%资料".to_string();
+        assert_eq!(f.normalized(0).unwrap().forward.alias, "资料");
     }
 
     #[test]

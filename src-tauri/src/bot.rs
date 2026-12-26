@@ -11,6 +11,7 @@ use serde_json::{json, Value};
 use tauri::{AppHandle, Emitter, Manager};
 
 use crate::daemon::{enc, Daemon};
+use crate::materials::{now_secs, Material, MaterialStore};
 use crate::rules::{
     is_http_url, reply_type_label, render_template, strip_leading_mentions, value_at_path, ApiConfig,
     RenderCtx, Rule,
@@ -198,18 +199,10 @@ pub enum Outgoing {
         /// 每条一个来源：本地文件路径或 http(s) 链接
         sources: Vec<String>,
     },
-    /// 合并转发：把本地已保存的多条消息打包成一张聊天记录卡片（微信里折叠成一条）
+    /// 合并转发：把私聊引用保存的素材卡片（聊天记录 / 折叠消息）原样转发到群里
     Forward {
-        /// 来源会话 ID（留空=全账号按关键词搜索）
-        source: String,
-        /// 筛选关键词（留空=取来源会话最近的消息）
-        search: String,
-        /// 最多打包几条
-        count: usize,
-        /// 卡片标题（留空用微信默认标题）
-        title: String,
-        /// 末尾留言（可选）
-        note: String,
+        /// 素材名称（对应私聊里 `存%名称` 的名称）
+        alias: String,
     },
 }
 
@@ -256,23 +249,12 @@ fn plan_static(rule: &Rule, ctx: &RenderCtx<'_>) -> Option<Outgoing> {
             }
         }
         "forward" => {
-            let source = render_template(rule.forward.source.trim(), ctx).trim().to_string();
-            let search = render_template(rule.forward.search.trim(), ctx).trim().to_string();
-            if source.is_empty() && search.is_empty() {
-                return None;
-            }
-            let count = if rule.forward.count == 0 {
-                5
+            let alias = render_template(rule.forward.alias.trim(), ctx).trim().to_string();
+            if alias.is_empty() {
+                None
             } else {
-                rule.forward.count.clamp(1, 50) as usize
-            };
-            Some(Outgoing::Forward {
-                source,
-                search,
-                count,
-                title: render_template(rule.forward.title.trim(), ctx).trim().to_string(),
-                note: render_template(rule.forward.note.trim(), ctx).trim().to_string(),
-            })
+                Some(Outgoing::Forward { alias })
+            }
         }
         _ => {
             let rendered = render_template(rule.reply.trim(), ctx).trim().to_string();
@@ -384,26 +366,15 @@ fn outgoing_from_value(v: &Value) -> Option<Outgoing> {
                     }
                 }
                 "forward" | "chat_history" | "combine" => {
-                    let mut source = s("source");
-                    if source.is_empty() {
-                        source = s("threadId");
+                    let mut alias = s("alias");
+                    if alias.is_empty() {
+                        alias = s("name");
                     }
-                    let search = s("search");
-                    if source.is_empty() && search.is_empty() {
-                        return None;
+                    if alias.is_empty() {
+                        None
+                    } else {
+                        Some(Outgoing::Forward { alias })
                     }
-                    let count = v
-                        .get("count")
-                        .and_then(|x| x.as_u64())
-                        .unwrap_or(5)
-                        .clamp(1, 50) as usize;
-                    Some(Outgoing::Forward {
-                        source,
-                        search,
-                        count,
-                        title: s("title"),
-                        note: s("note"),
-                    })
                 }
                 "text" => {
                     let mut t = s("text");
@@ -437,13 +408,7 @@ fn brief_of(out: &Outgoing) -> String {
                 format!("{label} {first}")
             }
         }
-        Outgoing::Forward { count, title, .. } => {
-            if title.is_empty() {
-                format!("合并转发（最多 {count} 条）")
-            } else {
-                format!("合并转发「{title}」（最多 {count} 条）")
-            }
-        }
+        Outgoing::Forward { alias } => format!("合并转发素材「{alias}」"),
     }
 }
 
@@ -484,6 +449,18 @@ async fn process_message(app: &AppHandle, daemon: &Daemon, account: &str, mid: &
     }
     let sender = msg.get("senderId").and_then(|v| v.as_str()).unwrap_or("").to_string();
 
+    // 是否群聊：微信群 ID 以 @chatroom 结尾
+    let is_group = thread.ends_with("@chatroom");
+
+    // 素材管理指令（仅私聊）：引用一张聊天记录卡片 + 发送「存%名称」保存；发送「删%名称」删除。
+    // 这是给管理员喂素材用的管理动作，不走关键词回复、不受「只回复群聊」和冷却限制。
+    if !is_group {
+        if let Some((op, alias)) = parse_material_command(&text) {
+            handle_material_command(app, daemon, account, mid, &msg, thread, &sender, op, &alias).await;
+            return;
+        }
+    }
+
     // 设置 + 规则匹配（用大括号限定 state 的作用域，避免跨 await 持有）
     let (settings, matched) = {
         let state = app.state::<AppState>();
@@ -499,8 +476,6 @@ async fn process_message(app: &AppHandle, daemon: &Daemon, account: &str, mid: &
         (settings, hit)
     };
 
-    // 是否群聊：微信群 ID 以 @chatroom 结尾
-    let is_group = thread.ends_with("@chatroom");
     if settings.group_only && !is_group {
         return;
     }
@@ -555,10 +530,10 @@ async fn process_message(app: &AppHandle, daemon: &Daemon, account: &str, mid: &
         return;
     };
 
-    if let Outgoing::Forward { count, .. } = &reply {
+    if let Outgoing::Forward { alias } = &reply {
         log(
             app,
-            format!("命中关键词「{keyword}」→ 正在打包合并转发（最多 {count} 条），请稍候…"),
+            format!("命中关键词「{keyword}」→ 正在转发素材「{alias}」…"),
         );
     }
 
@@ -576,7 +551,12 @@ async fn process_message(app: &AppHandle, daemon: &Daemon, account: &str, mid: &
         }
     }
 
-    let result = send_outgoing(&daemon, account, thread, mid, &reply).await;
+    let materials = {
+        let state = app.state::<AppState>();
+        let store = state.materials.lock().unwrap();
+        store.clone()
+    };
+    let result = send_outgoing(&daemon, account, thread, mid, &reply, &materials).await;
 
     let state = app.state::<AppState>();
     match result {
@@ -610,6 +590,7 @@ async fn send_outgoing(
     thread: &str,
     mid: &str,
     out: &Outgoing,
+    materials: &MaterialStore,
 ) -> Result<(), String> {
     let sends_path = format!("/v1/accounts/{}/sends", enc(account));
     // 幂等键用消息 ID：同一条消息即使重复处理也不会发出两条
@@ -677,41 +658,22 @@ async fn send_outgoing(
                 Err(errors.join("；"))
             }
         }
-        Outgoing::Forward {
-            source,
-            search,
-            count,
-            title,
-            note,
-        } => {
-            let ids = collect_forward_ids(daemon, account, source, search, *count).await?;
-            if ids.is_empty() {
-                let where_from = if source.is_empty() {
-                    format!("全部会话里包含「{search}」的")
-                } else {
-                    format!("会话 {source} 里符合条件的")
-                };
+        Outgoing::Forward { alias } => {
+            let Some(material) = materials.find(alias) else {
                 return Err(format!(
-                    "没有找到可以合并转发的消息（{where_from}最近消息）；请确认机器人登录的微信号已同步到这些消息"
+                    "没有找到素材「{alias}」：请私聊机器人，引用一张聊天记录卡片并发送 存%{alias} 保存素材"
                 ));
-            }
-            let mut body = serde_json::Map::new();
-            body.insert("destination".to_string(), json!(thread));
-            body.insert("messageIds".to_string(), json!(ids));
-            body.insert("mode".to_string(), json!("combine"));
-            if !title.is_empty() {
-                body.insert("title".to_string(), json!(title));
-            }
-            if !note.is_empty() {
-                body.insert("note".to_string(), json!(note));
-            }
-            if !source.is_empty() {
-                body.insert("sourceThreadId".to_string(), json!(source));
-            }
+            };
+            // 单独转发（separate）：把收到的聊天记录卡片原样转到目标群，不再包一层
+            let body = json!({
+                "destination": thread,
+                "messageIds": [material.message_id],
+                "mode": "separate",
+            });
             let resp = daemon
                 .post_json(
                     &format!("/v1/accounts/{}/forwards", enc(account)),
-                    &Value::Object(body),
+                    &body,
                     Some(idem.as_str()),
                 )
                 .await?;
@@ -726,81 +688,281 @@ async fn send_outgoing(
 }
 
 // ---------------------------------------------------------------------------
-// 合并转发（折叠消息）
+// 聊天记录素材：私聊引用卡片 + 「存%名称」保存 / 「删%名称」删除
 // ---------------------------------------------------------------------------
 
-/// 从机器人本地消息库里挑出最近 `count` 条可以合并转发的消息，按时间先后返回消息 ID。
-async fn collect_forward_ids(
+/// 解析素材管理指令：`存%名称` / `删%名称`（分隔符必须是 %，名称不能带空格）。
+fn parse_material_command(text: &str) -> Option<(char, String)> {
+    let t = text.trim();
+    for op in ['存', '删'] {
+        let prefix = format!("{op}%");
+        if let Some(rest) = t.strip_prefix(&prefix) {
+            let alias = rest.trim();
+            // 名称不能为空、不超过 32 个字、不能带空格
+            if !alias.is_empty()
+                && alias.chars().count() <= 32
+                && !alias.chars().any(|c| c.is_whitespace())
+            {
+                return Some((op, alias.to_string()));
+            }
+        }
+    }
+    None
+}
+
+/// 处理素材管理指令（仅私聊、仅管理员），并给管理员发一条回执。
+async fn handle_material_command(
+    app: &AppHandle,
     daemon: &Daemon,
     account: &str,
-    source: &str,
-    search: &str,
-    count: usize,
-) -> Result<Vec<String>, String> {
-    let limit = (count * 4 + 20).clamp(20, 200);
-    let mut query = vec![format!("limit={limit}")];
-    if !search.is_empty() {
-        query.push(format!("search={}", enc(search)));
-    }
-    let path = if source.is_empty() {
-        // 全部会话里按关键词搜索已保存的消息
-        format!("/v1/accounts/{}/messages?{}", enc(account), query.join("&"))
-    } else {
-        format!(
-            "/v1/accounts/{}/threads/{}/messages?{}",
-            enc(account),
-            enc(source),
-            query.join("&")
-        )
+    mid: &str,
+    msg: &Value,
+    thread: &str,
+    sender: &str,
+    op: char,
+    alias: &str,
+) {
+    // 管理员校验：第一个保存素材的人自动成为管理员；之后只认他
+    let admin = {
+        let state = app.state::<AppState>();
+        let store = state.materials.lock().unwrap();
+        store.admin.clone()
     };
-    let resp = daemon.get_json(&path).await?;
-    let items = resp
-        .get("items")
+    if !admin.is_empty() && admin != sender {
+        log(
+            app,
+            format!("忽略非管理员发来的素材指令：{op}%{alias}（发送者 {sender}）"),
+        );
+        return;
+    }
+
+    let reply_text = match op {
+        '存' => save_material_from_quote(app, daemon, account, msg, thread, sender, alias).await,
+        _ => delete_material_command(app, alias),
+    };
+
+    let res = daemon
+        .post_json(
+            &format!("/v1/accounts/{}/sends", enc(account)),
+            &json!({ "threadId": thread, "text": reply_text }),
+            Some(format!("wxbot-mat-{mid}").as_str()),
+        )
+        .await;
+    if let Err(e) = res {
+        log(app, format!("素材指令回执发送失败：{e}"));
+    }
+}
+
+/// 保存素材：取「存%名称」这条引用回复所引用的聊天记录卡片，记下它的消息 ID。
+async fn save_material_from_quote(
+    app: &AppHandle,
+    daemon: &Daemon,
+    account: &str,
+    msg: &Value,
+    thread: &str,
+    sender: &str,
+    alias: &str,
+) -> String {
+    let has_quote = msg.get("quote").map(|q| !q.is_null()).unwrap_or(false);
+    if !has_quote {
+        return format!("请「引用」一张聊天记录卡片（合并转发消息），再发送 存%{alias}");
+    }
+    let quoted_server = msg
+        .pointer("/quote/serverId")
+        .and_then(|v| v.as_str())
+        .unwrap_or("")
+        .to_string();
+
+    // 看这个私聊里最近的消息，找出被引用的那张聊天记录卡片（49/19，或 49/40 存根）
+    let items = match daemon
+        .get_json(&format!(
+            "/v1/accounts/{}/threads/{}/messages?limit=50",
+            enc(account),
+            enc(thread)
+        ))
+        .await
+    {
+        Ok(page) => page
+            .get("items")
+            .and_then(|v| v.as_array())
+            .cloned()
+            .unwrap_or_default(),
+        Err(e) => return format!("读取聊天记录失败：{e}"),
+    };
+    let is_history_card = |m: &Value| {
+        m.get("type").and_then(|v| v.as_i64()) == Some(49)
+            && matches!(
+                m.get("appMessageType").and_then(|v| v.as_i64()),
+                Some(19) | Some(40)
+            )
+    };
+    let card = items
+        .iter()
+        .find(|m| {
+            is_history_card(m)
+                && (quoted_server.is_empty()
+                    || m.get("serverId").and_then(|v| v.as_str()) == Some(quoted_server.as_str()))
+        })
+        .or_else(|| items.iter().find(|m| is_history_card(m)));
+    let Some(card) = card else {
+        return format!(
+            "没找到你引用的聊天记录卡片：请引用一条「聊天记录」卡片（合并转发的多条消息），再发送 存%{alias}"
+        );
+    };
+    let Some(card_id) = card.get("id").and_then(|v| v.as_str()).map(|x| x.to_string()) else {
+        return "这张卡片还没同步完成，请过几秒再引用它发一次 存%{alias}".to_string();
+    };
+
+    // 列表项里可能不带 chatHistory，再取一次单条详情拿标题和预览
+    let mut detail = card.clone();
+    if detail.get("chatHistory").map(|v| v.is_null()).unwrap_or(true) {
+        if let Ok(full) = daemon
+            .get_json(&format!(
+                "/v1/accounts/{}/messages/{}",
+                enc(account),
+                enc(&card_id)
+            ))
+            .await
+        {
+            detail = full;
+        }
+    }
+    let info = describe_history(&detail);
+
+    let material = Material {
+        alias: alias.to_string(),
+        message_id: card_id,
+        title: info.title.clone(),
+        count: info.count,
+        preview: info.preview.clone(),
+        saved_at: now_secs(),
+    };
+
+    let (replaced, saved) = {
+        let state = app.state::<AppState>();
+        let mut store = state.materials.lock().unwrap();
+        let mut next = store.clone();
+        if next.admin.is_empty() {
+            next.admin = sender.to_string();
+        }
+        let replaced = next.find(alias).is_some();
+        next.upsert(material);
+        match crate::materials::write_materials(&state.materials_path, &next) {
+            Ok(()) => {
+                *store = next;
+                (replaced, true)
+            }
+            Err(e) => {
+                let _ = e;
+                (replaced, false)
+            }
+        }
+    };
+    if !saved {
+        return format!("保存素材「{alias}」失败，请稍后再试");
+    }
+    log(
+        app,
+        format!(
+            "{}素材「{alias}」：{}（{} 条）",
+            if replaced { "更新" } else { "保存" },
+            info.title,
+            info.count
+        ),
+    );
+    let action = if replaced { "已更新" } else { "已保存" };
+    format!(
+        "✅ {action}素材「{alias}」：{}，共 {} 条。在软件「固定回复」里加一条合并转发规则、素材名称填「{alias}」，群里命中关键词就会原样转发。",
+        info.title, info.count
+    )
+}
+
+/// 删除素材（私聊 `删%名称`）。
+fn delete_material_command(app: &AppHandle, alias: &str) -> String {
+    let state = app.state::<AppState>();
+    let mut store = state.materials.lock().unwrap();
+    let mut next = store.clone();
+    if !next.remove(alias) {
+        return format!("没有找到素材「{alias}」");
+    }
+    if let Err(e) = crate::materials::write_materials(&state.materials_path, &next) {
+        return format!("删除素材「{alias}」失败：{e}");
+    }
+    *store = next;
+    log(app, format!("删除素材「{alias}」"));
+    format!("🗑️ 已删除素材「{alias}」")
+}
+
+#[derive(Debug, PartialEq)]
+struct HistoryInfo {
+    title: String,
+    count: u32,
+    preview: String,
+}
+
+/// 从聊天记录卡片消息里提取标题、条数和前几条的文字预览。
+fn describe_history(msg: &Value) -> HistoryInfo {
+    let history = msg.get("chatHistory").filter(|v| !v.is_null());
+    let title = history
+        .and_then(|h| h.get("title"))
+        .and_then(|v| v.as_str())
+        .map(|s| s.trim().to_string())
+        .filter(|s| !s.is_empty())
+        .unwrap_or_else(|| {
+            let body = msg.get("body").and_then(|v| v.as_str()).unwrap_or("").trim();
+            let first: String = body
+                .lines()
+                .next()
+                .unwrap_or("")
+                .trim()
+                .chars()
+                .take(30)
+                .collect();
+            if first.is_empty() {
+                "聊天记录".to_string()
+            } else {
+                first
+            }
+        });
+    let items = history
+        .and_then(|h| h.get("items"))
         .and_then(|v| v.as_array())
         .cloned()
         .unwrap_or_default();
-    Ok(pick_forward_ids(&items, count))
-}
-
-/// 单条消息能否参与「合并转发」：跳过已撤回、语音、名片、转账、系统通知等不能合并的类型。
-fn usable_forward_message(m: &Value) -> bool {
-    // 已撤回的消息（recall 非空）不能转发
-    if !m.get("recall").map(|v| v.is_null()).unwrap_or(true) {
-        return false;
-    }
-    let msg_type = m.get("type").and_then(|v| v.as_i64()).unwrap_or(0);
-    match msg_type {
-        // 文本 / 图片 / 视频 / 表情 / 位置
-        1 | 3 | 43 | 47 | 48 => true,
-        // 应用消息：链接 5 / 文件 6 / 聊天记录 19 / 小程序 33、36 / 视频号 51 / 引用回复 57
-        49 => matches!(
-            m.get("appMessageType").and_then(|v| v.as_i64()).unwrap_or(0),
-            5 | 6 | 19 | 33 | 36 | 51 | 57
-        ),
-        _ => false,
-    }
-}
-
-/// 接口按「最新在前」返回，这里过滤后取最近的 `count` 条，再反转成时间先后顺序。
-fn pick_forward_ids(items: &[Value], count: usize) -> Vec<String> {
-    let mut ids: Vec<String> = Vec::new();
-    for item in items {
-        if !usable_forward_message(item) {
-            continue;
-        }
-        let Some(id) = item.get("id").and_then(|v| v.as_str()) else {
-            continue;
-        };
-        if id.is_empty() || ids.iter().any(|x| x == id) {
-            continue;
-        }
-        ids.push(id.to_string());
-        if ids.len() >= count {
-            break;
+    let count = items.len() as u32;
+    let mut parts: Vec<String> = Vec::new();
+    for item in items.iter().take(6) {
+        let text = item
+            .get("text")
+            .and_then(|v| v.as_str())
+            .filter(|s| !s.trim().is_empty())
+            .or_else(|| {
+                item.get("title")
+                    .and_then(|v| v.as_str())
+                    .filter(|s| !s.trim().is_empty())
+            })
+            .or_else(|| item.get("kind").and_then(|v| v.as_str()));
+        if let Some(t) = text {
+            let line: String = t
+                .trim()
+                .replace(['\n', '\r'], " ")
+                .chars()
+                .take(24)
+                .collect();
+            if !line.is_empty() && !parts.contains(&line) {
+                parts.push(line);
+            }
         }
     }
-    ids.reverse();
-    ids
+    let mut preview = parts.join(" / ");
+    if count as usize > 6 {
+        preview.push_str(" …");
+    }
+    HistoryInfo {
+        title,
+        count,
+        preview: preview.chars().take(120).collect(),
+    }
 }
 
 /// 轮询转发操作直到成功或失败。
@@ -1131,17 +1293,17 @@ mod tests {
         assert_eq!(outgoing_from_value(&video), None);
         let voice = json!({"type":"voice","url":"https://x.com/a.mp3"});
         assert_eq!(outgoing_from_value(&voice), None);
-        let fwd = json!({"type":"forward","source":"123@chatroom","count":10,"title":"资料合集"});
+        let fwd = json!({"type":"forward","alias":"资料"});
         assert_eq!(
             outgoing_from_value(&fwd),
-            Some(Outgoing::Forward {
-                source: "123@chatroom".to_string(),
-                search: String::new(),
-                count: 10,
-                title: "资料合集".to_string(),
-                note: String::new()
-            })
+            Some(Outgoing::Forward { alias: "资料".to_string() })
         );
+        let fwd2 = json!({"type":"chat_history","name":"教程"});
+        assert_eq!(
+            outgoing_from_value(&fwd2),
+            Some(Outgoing::Forward { alias: "教程".to_string() })
+        );
+        assert_eq!(outgoing_from_value(&json!({"type":"forward"})), None);
         // 没带 type 的对象：把 JSON 文本当回复
         let plain = json!({"data":{"text":"hi"}});
         assert_eq!(
@@ -1165,22 +1327,55 @@ mod tests {
     }
 
     #[test]
-    fn pick_forward_ids_filters_and_orders() {
-        // 接口按最新在前返回
-        let items = vec![
-            json!({"id":"m4","type":49,"appMessageType":5}),
-            json!({"id":"m3","type":1,"body":"第三条"}),
-            json!({"id":"m2","type":34}),                        // 语音：跳过
-            json!({"id":"m1","type":1,"body":"第一条"}),
-            json!({"id":"m0","type":1,"recall":{"by":"x"}}),     // 已撤回：跳过
-            json!({"id":"m5","type":42}),                        // 名片：不能合并
-            json!({"id":"m6","type":49,"appMessageType":2000}),  // 转账：跳过
-        ];
+    fn parse_material_command_works() {
         assert_eq!(
-            pick_forward_ids(&items, 3),
-            vec!["m1".to_string(), "m3".to_string(), "m4".to_string()]
+            parse_material_command("存%资料"),
+            Some(('存', "资料".to_string()))
         );
-        assert_eq!(pick_forward_ids(&items, 10).len(), 3);
+        assert_eq!(
+            parse_material_command(" 存% 教程合集 "),
+            Some(('存', "教程合集".to_string()))
+        );
+        assert_eq!(
+            parse_material_command("删%资料"),
+            Some(('删', "资料".to_string()))
+        );
+        // 不认空格分隔
+        assert_eq!(parse_material_command("存 资料"), None);
+        assert_eq!(parse_material_command("存%"), None);
+        // 名称里不能带空格（分隔符只认 %）
+        assert_eq!(parse_material_command("存%资料 合集"), None);
+        assert_eq!(parse_material_command("你好"), None);
+    }
+
+    #[test]
+    fn describe_history_extracts_title_count_preview() {
+        let card = json!({
+            "id": "card-1",
+            "type": 49,
+            "appMessageType": 19,
+            "body": "群聊的聊天记录",
+            "chatHistory": {
+                "title": "资料群聊的聊天记录",
+                "items": [
+                    {"kind":"text","text":"第一条资料"},
+                    {"kind":"image"},
+                    {"kind":"text","text":"第二条资料\n换行"},
+                    {"kind":"link","title":"链接标题"}
+                ]
+            }
+        });
+        let info = describe_history(&card);
+        assert_eq!(info.title, "资料群聊的聊天记录");
+        assert_eq!(info.count, 4);
+        assert_eq!(info.preview, "第一条资料 / image / 第二条资料 换行 / 链接标题");
+
+        // 没有 chatHistory 时退回 body 当标题
+        let stub = json!({"type": 49, "appMessageType": 19, "body": "某某和某某的聊天记录"});
+        let info = describe_history(&stub);
+        assert_eq!(info.title, "某某和某某的聊天记录");
+        assert_eq!(info.count, 0);
+        assert_eq!(info.preview, "");
     }
 
     #[test]
@@ -1197,11 +1392,7 @@ mod tests {
             link: Default::default(),
             card: Default::default(),
             forward: crate::rules::ForwardReply {
-                source: "".to_string(),
-                search: "教程".to_string(),
-                count: 8,
-                title: "资料".to_string(),
-                note: "".to_string(),
+                alias: "资料".to_string(),
             },
             api: Default::default(),
             builtin: false,
@@ -1210,13 +1401,7 @@ mod tests {
         let ctx = RenderCtx { keyword: "资料", text: "资料", sender: "s", group: "g" };
         assert_eq!(
             plan_static(&rule, &ctx),
-            Some(Outgoing::Forward {
-                source: String::new(),
-                search: "教程".to_string(),
-                count: 8,
-                title: "资料".to_string(),
-                note: String::new()
-            })
+            Some(Outgoing::Forward { alias: "资料".to_string() })
         );
     }
 

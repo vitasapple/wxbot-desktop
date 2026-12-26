@@ -60,31 +60,32 @@ jobs:
         shell: pwsh
         run: |
           New-Item -ItemType Directory -Force -Path dist | Out-Null
-          Copy-Item "src-tauri/target/release/bundle/nsis/wxbot_0.5.0_x64-setup.exe" "dist/wxbot_0.5.0.exe"
-          Get-Item "dist/wxbot_0.5.0.exe" | Select-Object Name, Length
+          Copy-Item "src-tauri/target/release/bundle/nsis/wxbot_0.6.0_x64-setup.exe" "dist/wxbot_0.6.0.exe"
+          Get-Item "dist/wxbot_0.6.0.exe" | Select-Object Name, Length
 
       - name: Upload installer artifact
         uses: actions/upload-artifact@v4
         with:
           name: wxbot-windows-installer
-          path: dist/wxbot_0.5.0.exe
+          path: dist/wxbot_0.6.0.exe
           if-no-files-found: error
 
       - name: Attach files to GitHub Release
         uses: softprops/action-gh-release@v2
         with:
-          tag_name: v0.5.0
-          name: wxbot v0.5.0（新增合并转发 / 折叠消息 + 修复覆盖安装失败）
+          tag_name: v0.6.0
+          name: wxbot v0.6.0（折叠消息改用引用保存素材 + 素材管理）
           body: |
             ## 下载
 
-            只需下载 **`wxbot_0.5.0.exe`** 这一个文件，双击安装即可（安装包已内置后台程序 wx.exe，不需要再下别的文件）。
+            只需下载 **`wxbot_0.6.0.exe`** 这一个文件，双击安装即可（安装包已内置后台程序 wx.exe，不需要再下别的文件）。
 
-            ## 第五版改动
+            ## 第六版改动
 
-            - 新增固定回复类型「📨 合并转发（折叠消息）」：把机器人账号在来源会话里收到 / 发出的多条消息，打包成一张「聊天记录」卡片转发到群里（点开就是完整多条，可填来源会话 ID、筛选关键词、条数、卡片标题、末尾留言）
-            - 接口返回也支持 `{"type":"forward","source":"...","search":"...","count":5,"title":"..."}`
-            - 修复覆盖安装失败：安装前自动结束正在运行的旧版 wxbot / wx 后台服务（之前会报 `Error opening file for writing: ...\AppData\Local\wxbot\wx.exe`）
-            - 教程页补充合并转发的用法和注意事项
+            - 合并转发（折叠消息）换成更简单的用法：私聊机器人 → 发一张做好的「聊天记录」卡片 → **引用**这张卡片并发送 `存%资料` 保存素材；群里命中关键词就把这张卡片原样转发出去。不再需要填写会话 ID / 消息 ID
+            - 素材管理：私聊发送 `删%资料` 或在「固定回复」页底部「已保存的素材」里查看、删除（显示名称、标题、条数、预览、保存时间）
+            - 删除原来没用的「按来源会话 / 关键词自动打包」模式；只有第一个存素材的人（管理员）的 `存%` / `删%` 指令有效
+            - 接口返回支持 `{"type":"forward","alias":"资料"}`
+            - 安装包继续内置钩子：安装 / 卸载前自动结束正在运行的 wxbot / wx 后台服务
           files: |
-            dist/wxbot_0.5.0.exe
+            dist/wxbot_0.6.0.exe

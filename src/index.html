@@ -183,25 +183,9 @@
 
             <!-- 合并转发（折叠消息 / 聊天记录卡片） -->
             <div class="form-sub hidden" id="static-reply-forward">
-              <div class="field grow3">
-                <label for="static-fwd-source">来源会话 ID（可选）</label>
-                <input id="static-fwd-source" type="text" placeholder="例如：123456@chatroom（群聊）/ wxid_xxx（私聊）" autocomplete="off" />
-              </div>
               <div class="field grow2">
-                <label for="static-fwd-search">筛选关键词（可选）</label>
-                <input id="static-fwd-search" type="text" placeholder="消息里包含这几个字才打包；留空=该会话最近几条" autocomplete="off" />
-              </div>
-              <div class="field w-xxs">
-                <label for="static-fwd-count">条数</label>
-                <input id="static-fwd-count" type="number" min="1" max="50" step="1" value="5" />
-              </div>
-              <div class="field grow2">
-                <label for="static-fwd-title">卡片标题（可选）</label>
-                <input id="static-fwd-title" type="text" placeholder="留空用微信默认标题，如「群聊的聊天记录」" autocomplete="off" />
-              </div>
-              <div class="field grow3">
-                <label for="static-fwd-note">末尾留言（可选）</label>
-                <input id="static-fwd-note" type="text" placeholder="卡片下面附的一句话" autocomplete="off" />
+                <label for="static-fwd-alias">素材名称（私聊里用 存%名称 保存的那张聊天记录卡片）</label>
+                <input id="static-fwd-alias" type="text" placeholder="例如：资料" autocomplete="off" />
               </div>
             </div>
 
@@ -210,7 +194,7 @@
             </div>
           </form>
           <p class="form-error" id="static-error"></p>
-          <p class="tip">各种类型的输入里都支持占位符：<code>{keyword}</code> 命中的关键词 · <code>{text}</code> 完整消息 · <code>{sender}</code> 发送者 · <code>{group}</code> 群 ID。图片可以填本机文件路径，也可以填 http(s) 链接（机器人会自动下载后发送）；<b>支持一次发多张</b>（每行一个，一行发一条）。合并转发是把机器人账号在来源会话里收到 / 发出的多条消息，打包成一张「聊天记录」卡片（微信里折叠成一条）转发到群里，<b>来源会话 ID 和筛选关键词至少填一个</b>。</p>
+          <p class="tip">各种类型的输入里都支持占位符：<code>{keyword}</code> 命中的关键词 · <code>{text}</code> 完整消息 · <code>{sender}</code> 发送者 · <code>{group}</code> 群 ID。图片可以填本机文件路径，也可以填 http(s) 链接（机器人会自动下载后发送）；<b>支持一次发多张</b>（每行一个，一行发一条）。<b>合并转发（折叠消息）</b>：先把做好的聊天记录卡片私聊发给机器人，<b>引用</b>这张卡片并发送 <code>存%资料</code> 保存素材；这里素材名称填「资料」，群里发关键词就会把这张卡片原样转到群里。</p>
         </div>
 
         <div class="card">
@@ -220,6 +204,15 @@
           </div>
           <div id="static-empty" class="empty hidden">还没有固定回复。加一条试试：关键词「天气」→ 回复「123」。</div>
           <ul id="static-list" class="rule-list"></ul>
+        </div>
+
+        <div class="card">
+          <div class="card-head">
+            <h2>已保存的素材（聊天记录 / 折叠消息）</h2>
+            <span class="muted" id="material-count"></span>
+          </div>
+          <div id="material-empty" class="empty hidden">还没有素材。私聊机器人，<b>引用</b>一张「聊天记录」卡片并发送 <code>存%资料</code> 即可保存；发 <code>删%资料</code> 或点下面的「删除」都能移除。</div>
+          <ul id="material-list" class="rule-list"></ul>
         </div>
       </section>
 
@@ -317,7 +310,7 @@
           <div class="tut-nav-list">
             <div class="tut-nav-row"><b>🔐 登录</b><span>扫码登录微信、启动 / 停止机器人、查看运行日志</span></div>
             <div class="tut-nav-row"><b>📋 任务表</b><span>内置关键词任务表：看内置有哪些关键词和回复，单独开关或「恢复默认任务」</span></div>
-            <div class="tut-nav-row"><b>💬 固定回复</b><span>自己加的关键词 → 固定回复（文本 / 图片 / 链接卡片 / 微信名片 / 合并转发）</span></div>
+            <div class="tut-nav-row"><b>💬 固定回复</b><span>自己加的关键词 → 固定回复（文本 / 图片 / 链接卡片 / 微信名片 / 合并转发）；页面底部可查看、删除已保存的聊天记录素材</span></div>
             <div class="tut-nav-row"><b>🌐 接口回复</b><span>自己加的关键词 → 调一个 HTTP 接口 → 把接口返回的内容发到群里（例如接天气接口）</span></div>
             <div class="tut-nav-row"><b>📖 教程</b><span>就是这一页，忘了怎么配可以回来翻</span></div>
             <div class="tut-nav-row"><b>⚙️ 设置</b><span>回复冷却时间、是否只回复群聊、数据目录</span></div>
@@ -334,7 +327,7 @@
                 <tr><td><span class="type-chip image">图片</span></td><td><b>支持一次发多条</b>：每行一个图片路径或链接，一行发一条，按顺序发；也可以点「选择文件」逐个添加。例如：<br><code>C:\pics\1.jpg</code><br><code>https://example.com/a.png</code></td></tr>
                 <tr><td><span class="type-chip link">链接</span></td><td>填链接地址 + 卡片标题（必填），描述和封面图链接可选</td></tr>
                 <tr><td><span class="type-chip card">名片</span></td><td>填 <code>self</code> 表示机器人自己的名片，也可以填 <code>wxid_xxx</code>（联系人）或 <code>gh_xxx</code>（公众号）</td></tr>
-                <tr><td><span class="type-chip forward">合并转发</span></td><td>把机器人账号收到 / 发出的多条消息打包成一张「聊天记录」卡片（折叠消息）转发到当前群。填：<b>来源会话 ID</b>（如 <code>123456@chatroom</code>，留空则在全部会话里按关键词找）、<b>筛选关键词</b>（留空 = 取该会话最近几条）、<b>条数</b>（默认 5，最多 50）、<b>卡片标题</b>、<b>末尾留言</b>（都可选）。两个定位条件至少填一个</td></tr>
+                <tr><td><span class="type-chip forward">合并转发</span></td><td>把保存的聊天记录卡片（折叠消息）原样转发到当前群。<b>先存素材</b>：私聊机器人 → 把做好的合并转发卡片发过去 → <b>引用</b>这张卡片 → 发送 <code>存%资料</code>（分隔符是 %，名称不能带空格）。<b>再配规则</b>：关键词填「资料」，类型选合并转发，素材名称填「资料」。群里发关键词就会原样转出这张卡片。素材可在本页底部「已保存的素材」里查看和删除，也可以私聊发 <code>删%资料</code></td></tr>
               </tbody>
             </table>
           </div>
@@ -356,7 +349,7 @@
 {"type":"image","urls":["https://example.com/a.jpg","https://example.com/b.png"]}
 {"type":"link","url":"https://example.com","title":"标题","description":"描述"}
 {"type":"card","contactId":"self"}
-{"type":"forward","source":"123@chatroom","search":"资料","count":5,"title":"资料合集"}</pre>
+{"type":"forward","alias":"资料"}</pre>
         </div>
 
         <div class="card">
@@ -383,7 +376,8 @@
             <div class="faq-item"><div class="faq-q">Q：担心同一句话刷屏？</div><div class="faq-a">在「设置」里调「同一会话回复冷却」，默认 1.2 秒，同一个群在这段时间内只回一次。</div></div>
             <div class="faq-item"><div class="faq-q">Q：想换一个微信号当机器人？</div><div class="faq-a">先「停止」机器人，在「登录」页点「退出登录」，再重新获取二维码扫码即可。</div></div>
             <div class="faq-item"><div class="faq-q">Q：规则和数据存在哪里？</div><div class="faq-a">存在本机数据目录（「设置」页底部可以看到路径），规则在 rules.json，设置项在 settings.json，不会上传到任何服务器。</div></div>
-            <div class="faq-item"><div class="faq-q">Q：折叠消息（合并转发）怎么用？能转什么？</div><div class="faq-a">先让机器人登录的微信号在素材群（来源会话）里正常收到那些消息——它只转自己本地保存的消息。然后在规则里选「合并转发」，填来源会话 ID 和 / 或筛选关键词、条数，群里发关键词就会把这些消息整成一张「聊天记录」卡片发出去，点开就是完整多条。文本、图片、视频、文件、表情、位置、链接、小程序、视频号、聊天记录、引用回复都能打包；名片、语音、转账、红包、系统通知不能合并（会自动跳过），已撤回的也会跳过。</div></div>
+            <div class="faq-item"><div class="faq-q">Q：折叠消息（合并转发）怎么用？</div><div class="faq-a">① 私聊机器人，把手机里做好的合并转发卡片发给它；② 机器人收到后，<b>引用</b>这张卡片并发送 <code>存%资料</code>，它会回复「已保存素材」；③ 在「固定回复」里加一条规则：关键词「资料」、类型「合并转发」、素材名称「资料」；④ 群里有人发「资料」，机器人就把这张卡片原样转到群里。想换内容就重新发一张卡片再 <code>存%资料</code> 覆盖；不想要了在「固定回复」页底部点「删除」或私聊发 <code>删%资料</code>。注意：只能用「引用」的方式，分隔符是 %，名称不能带空格；只有第一个存素材的人（管理员）的指令有效。</div></div>
+            <div class="faq-item"><div class="faq-q">Q：为什么机器人说我引用的不是聊天记录卡片？</div><div class="faq-a">「存%名称」必须引用一条<b>聊天记录卡片</b>（微信里合并转发出来的那种折叠消息），普通文字、图片、链接不行；如果卡片刚发过去还没同步好，等几秒再引用它发一次。机器人只转发自己这个微信号本地收到的卡片，所以要先私聊发给它。</div></div>
             <div class="faq-item"><div class="faq-q">Q：找不到「语音」「视频」回复了？</div><div class="faq-a">v0.4.0 起已移除语音和视频回复（它们依赖体积很大的 FFmpeg，不是高频功能）。现在支持文本、图片（多条）、链接卡片、微信名片，以及接口返回以上类型。</div></div>
           </div>
         </div>
