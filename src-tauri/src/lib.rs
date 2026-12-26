@@ -2,6 +2,7 @@
 //! 负责：拉起/探测本地 agent-wechat daemon、扫码登录流程、规则持久化、机器人开关与日志。
 
 mod bot;
+mod builtin;
 mod daemon;
 mod rules;
 mod settings;
@@ -83,22 +84,16 @@ impl AppState {
         let rules_path = dir.join("rules.json");
         let settings_path = dir.join("settings.json");
         let settings = load_settings(&settings_path);
-        let rules = if rules_path.exists() {
+        // 读取已保存的规则，并把「内置关键词任务表」合并进来（缺失的补上、文案跟随版本更新、保留用户开关）
+        let saved = if rules_path.exists() {
             load_rules_file(&rules_path)
         } else {
-            // 首次启动放一条示例规则，装好就能测：群里发「天气」→ 回复「123」
-            let seed = vec![Rule {
-                id: "demo-weather".to_string(),
-                enabled: true,
-                action: "static".to_string(),
-                match_mode: "contains".to_string(),
-                keywords: vec!["天气".to_string()],
-                reply: "123".to_string(),
-                api: crate::rules::ApiConfig::default(),
-            }];
-            let _ = write_rules_file(&rules_path, &seed);
-            seed
+            Vec::new()
         };
+        let (rules, changed) = builtin::merge_builtin(saved);
+        if changed || !rules_path.exists() {
+            let _ = write_rules_file(&rules_path, &rules);
+        }
         Self {
             daemon: Daemon::new(),
             rules: Mutex::new(rules),
@@ -195,6 +190,13 @@ fn spawn_daemon() -> Result<(), String> {
     cmd.arg("serve");
     if let Some(dir) = exe.parent() {
         let _ = cmd.current_dir(dir);
+        // 把内置 ffmpeg / ffprobe 所在目录放到 PATH 最前面，发送语音、视频时的转码要用
+        let old_path = std::env::var_os("PATH").unwrap_or_default();
+        let mut paths = vec![dir.to_path_buf()];
+        paths.extend(std::env::split_paths(&old_path));
+        if let Ok(joined) = std::env::join_paths(paths) {
+            cmd.env("PATH", joined);
+        }
     }
     cmd.stdin(std::process::Stdio::null())
         .stdout(std::process::Stdio::null())
@@ -573,6 +575,21 @@ fn save_rules(app: AppHandle, rules: Vec<Rule>) -> Result<Vec<Rule>, String> {
     Ok(cleaned)
 }
 
+/// 恢复内置关键词任务表：内置任务全部重新启用并恢复默认内容，用户自己加的规则保留。
+#[tauri::command]
+fn reset_builtin_rules(app: AppHandle) -> Result<Vec<Rule>, String> {
+    let state = app.state::<AppState>();
+    let current: Vec<Rule> = state.rules.lock().unwrap().clone();
+    let cleaned: Vec<Rule> = builtin::reset_builtin(current)
+        .into_iter()
+        .enumerate()
+        .map(|(i, r)| r.normalized(i))
+        .collect::<Result<Vec<Rule>, String>>()?;
+    write_rules_file(&state.rules_path, &cleaned)?;
+    *state.rules.lock().unwrap() = cleaned.clone();
+    Ok(cleaned)
+}
+
 // ---------------------------------------------------------------------------
 // 设置与关于
 // ---------------------------------------------------------------------------
@@ -699,6 +716,7 @@ fn get_logs(state: State<AppState>) -> Vec<LogItem> {
 
 pub fn run() {
     tauri::Builder::default()
+        .plugin(tauri_plugin_dialog::init())
         .setup(|app| {
             let state = AppState::new(app.handle());
             app.manage(state);
@@ -718,6 +736,7 @@ pub fn run() {
             logout,
             get_rules,
             save_rules,
+            reset_builtin_rules,
             get_settings,
             save_settings,
             get_app_info,

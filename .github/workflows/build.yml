@@ -33,26 +33,31 @@ jobs:
         shell: pwsh
         run: ./scripts/fetch-wx.ps1
 
+      - name: Download FFmpeg / FFprobe (for voice & video sending)
+        shell: pwsh
+        run: ./scripts/fetch-ffmpeg.ps1
+
+      - name: Run Rust unit tests
+        working-directory: src-tauri
+        continue-on-error: true
+        run: cargo test --lib
+
       - name: Install npm dependencies
         run: npm install
 
       - name: Build Tauri app
         run: npx tauri build
 
-      - name: Verify wx.exe sidecar is bundled into installer
+      - name: Verify sidecars are bundled into installer
         shell: pwsh
         run: |
-          $nsisDir = "src-tauri/target/release/nsis"
-          if (Test-Path $nsisDir) {
-            Write-Host "NSIS staging files:"
-            Get-ChildItem -Recurse $nsisDir -File | ForEach-Object { Write-Host $_.FullName }
-            $nsi = Get-ChildItem -Recurse $nsisDir -Filter *.nsi | Select-Object -First 1
-            if ($nsi) {
-              Write-Host "NSIS script entries mentioning wx:"
-              Select-String -Path $nsi.FullName -Pattern "wx" | ForEach-Object { Write-Host $_.Line }
-            }
+          $nsiDir = "src-tauri/target/release/nsis"
+          $nsi = Get-ChildItem -Recurse $nsiDir -Filter *.nsi -ErrorAction SilentlyContinue | Select-Object -First 1
+          if ($nsi) {
+            Write-Host "NSIS script entries for sidecars:"
+            Select-String -Path $nsi.FullName -Pattern 'oname=' | ForEach-Object { Write-Host $_.Line }
           } else {
-            Write-Host "NSIS staging dir not found, listing bundle dir:"
+            Write-Host "NSIS script not found, listing bundle dir:"
             Get-ChildItem -Recurse src-tauri/target/release/bundle -File | ForEach-Object { Write-Host $_.FullName }
           }
 
@@ -60,27 +65,32 @@ jobs:
         shell: pwsh
         run: |
           New-Item -ItemType Directory -Force -Path dist | Out-Null
-          Copy-Item "src-tauri/target/release/bundle/nsis/wxbot_0.2.0_x64-setup.exe" "dist/wxbot_0.2.0.exe"
-          Get-Item "dist/wxbot_0.2.0.exe" | Select-Object Name, Length
+          Copy-Item "src-tauri/target/release/bundle/nsis/wxbot_0.3.0_x64-setup.exe" "dist/wxbot_0.3.0.exe"
+          Get-Item "dist/wxbot_0.3.0.exe" | Select-Object Name, Length
 
       - name: Upload installer artifact
         uses: actions/upload-artifact@v4
         with:
           name: wxbot-windows-installer
-          path: dist/wxbot_0.2.0.exe
+          path: dist/wxbot_0.3.0.exe
           if-no-files-found: error
 
       - name: Attach files to GitHub Release
         uses: softprops/action-gh-release@v2
         with:
-          tag_name: v0.2.0
-          name: wxbot v0.2.0（左右布局 + 动森风 + 接口回复）
+          tag_name: v0.3.0
+          name: wxbot v0.3.0（多媒体回复 + 内置关键词任务表）
           body: |
-            第二版改动：
-            - 界面重做：左侧导航（登录 / 固定回复 / 接口回复 / 设置）+ 右侧内容区
-            - 动森风视觉：奶油底、深色粗描边、圆角卡片、薄荷绿/鹅黄按钮
-            - 默认窗口缩小为 880x600（可拉伸）
-            - 新增「接口回复」规则：命中关键词后调用 HTTP 接口，取 JSON 字段或整段响应作为回复（支持 GET/POST、占位符 {keyword} {text} {sender} {group}、超时、失败兜底）
-            - 新增「设置」：每群回复冷却秒数、仅回复群聊开关
+            ## 下载
+
+            只需下载 **`wxbot_0.3.0.exe`** 这一个文件，双击安装即可（安装包已内置后台程序 wx.exe 以及语音/视频转码用的 FFmpeg，不需要再下别的文件）。
+
+            ## 第三版改动
+
+            - 固定回复支持 6 种类型：文本 / 图片（可多条，每行一个文件路径或链接）/ 链接卡片 / 微信名片 / 语音 / 视频
+            - 接口回复支持返回 JSON 指定回复类型，例如 `{"type":"image","url":"..."}`、`{"type":"image","urls":["...","..."]}`、`{"type":"link","url":"...","title":"..."}`、`{"type":"card","contactId":"self"}`、`{"type":"video","url":"..."}`、`{"type":"voice","url":"..."}`
+            - 新增「任务表」页：内置关键词任务表（帮助菜单、天气示例、群规、打招呼、官网链接、我的名片）默认全部开启，机器人一启动就自动回复表里所有关键词；可单独开关或一键恢复默认
+            - 文件选择：配置图片/语音/视频时可点「选择文件」直接选本地文件
+            - 安装包内置 FFmpeg / FFprobe，语音与视频发送开箱可用
           files: |
-            dist/wxbot_0.2.0.exe
+            dist/wxbot_0.3.0.exe

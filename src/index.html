@@ -13,6 +13,7 @@
       <div class="side-title"><span class="side-logo">🐾</span><span>wxbot 面板</span></div>
       <nav class="nav" id="nav">
         <button class="nav-item active" data-page="login"><span class="nav-ico">🔐</span>登录</button>
+        <button class="nav-item" data-page="tasks"><span class="nav-ico">📋</span>任务表</button>
         <button class="nav-item" data-page="static"><span class="nav-ico">💬</span>固定回复</button>
         <button class="nav-item" data-page="api"><span class="nav-ico">🌐</span>接口回复</button>
         <button class="nav-item" data-page="settings"><span class="nav-ico">⚙️</span>设置</button>
@@ -79,7 +80,33 @@
         </div>
       </section>
 
-      <!-- ② 固定回复 -->
+      <!-- ② 任务表（内置关键词任务表 + 全部任务一览） -->
+      <section class="page hidden" id="page-tasks">
+        <div class="card">
+          <div class="card-head">
+            <h2>关键词任务表</h2>
+            <button class="btn yellow small" id="btn-reset-builtin">恢复默认任务</button>
+          </div>
+          <p class="desc">内置任务随应用一起发布、默认全部开启：机器人启动后，群里消息命中表里任意关键词就会自动回复（按顺序匹配，命中第一条就停止）。可以单独关掉某个任务，也可以在「固定回复 / 接口回复」里添加自己的任务。</p>
+          <div class="table-wrap">
+            <table class="task-table">
+              <thead>
+                <tr>
+                  <th>任务</th>
+                  <th>关键词</th>
+                  <th>类型</th>
+                  <th>回复内容</th>
+                  <th>开关</th>
+                </tr>
+              </thead>
+              <tbody id="tasks-tbody"></tbody>
+            </table>
+          </div>
+          <p class="muted" id="tasks-summary"></p>
+        </div>
+      </section>
+
+      <!-- ③ 固定回复 -->
       <section class="page hidden" id="page-static">
         <div class="card">
           <div class="card-head"><h2>添加固定回复</h2></div>
@@ -96,14 +123,70 @@
                 <option value="regex">正则表达式</option>
               </select>
             </div>
-            <div class="field grow2">
+            <div class="field w-m">
+              <label for="static-type">回复类型</label>
+              <select id="static-type">
+                <option value="text">📝 文本</option>
+                <option value="image">🖼️ 图片（可多条）</option>
+                <option value="link">🔗 链接卡片</option>
+                <option value="card">🪪 微信名片</option>
+                <option value="voice">🎤 语音</option>
+                <option value="video">🎬 视频</option>
+              </select>
+            </div>
+
+            <!-- 文本 -->
+            <div class="field full" id="static-reply-text">
               <label for="static-reply">回复内容</label>
               <input id="static-reply" type="text" placeholder="例如：123" autocomplete="off" />
             </div>
-            <button class="btn teal" type="submit">＋ 添加</button>
+
+            <!-- 图片 / 语音 / 视频 -->
+            <div class="form-sub hidden" id="static-reply-media">
+              <div class="field full">
+                <label for="static-media-source" id="static-media-label">图片文件路径或图片链接（每行一个，可发多张）</label>
+                <textarea id="static-media-source" rows="2" spellcheck="false" placeholder="例如：C:\pics\1.jpg&#10;或 https://example.com/a.png"></textarea>
+              </div>
+              <div class="row">
+                <button type="button" class="btn yellow small" id="static-pick">📂 选择文件</button>
+                <span class="hint" id="static-pick-hint"></span>
+              </div>
+            </div>
+
+            <!-- 链接 -->
+            <div class="form-sub hidden" id="static-reply-link">
+              <div class="field grow3">
+                <label for="static-link-url">链接地址</label>
+                <input id="static-link-url" type="text" placeholder="https://example.com/post" autocomplete="off" />
+              </div>
+              <div class="field grow2">
+                <label for="static-link-title">卡片标题</label>
+                <input id="static-link-title" type="text" placeholder="例如：推荐阅读" autocomplete="off" />
+              </div>
+              <div class="field grow3">
+                <label for="static-link-desc">描述（可选）</label>
+                <input id="static-link-desc" type="text" placeholder="标题下面的一行小字" autocomplete="off" />
+              </div>
+              <div class="field grow2">
+                <label for="static-link-thumb">封面图链接（可选）</label>
+                <input id="static-link-thumb" type="text" placeholder="https://example.com/cover.jpg" autocomplete="off" />
+              </div>
+            </div>
+
+            <!-- 名片 -->
+            <div class="form-sub hidden" id="static-reply-card">
+              <div class="field grow2">
+                <label for="static-card-id">联系人 ID（填 self 表示机器人自己的名片）</label>
+                <input id="static-card-id" type="text" placeholder="self 或 wxid_xxx / gh_xxx" autocomplete="off" />
+              </div>
+            </div>
+
+            <div class="field w-xxs form-submit">
+              <button class="btn teal" type="submit">＋ 添加</button>
+            </div>
           </form>
           <p class="form-error" id="static-error"></p>
-          <p class="tip">回复内容支持占位符：<code>{keyword}</code> 命中的关键词 · <code>{text}</code> 完整消息 · <code>{sender}</code> 发送者 · <code>{group}</code> 群 ID</p>
+          <p class="tip">各种类型的输入里都支持占位符：<code>{keyword}</code> 命中的关键词 · <code>{text}</code> 完整消息 · <code>{sender}</code> 发送者 · <code>{group}</code> 群 ID。图片/语音/视频可以填本机文件路径，也可以填 http(s) 链接（机器人会自动下载后发送）；图片支持一次发多张（每行一个）。</p>
         </div>
 
         <div class="card">
@@ -116,7 +199,7 @@
         </div>
       </section>
 
-      <!-- ③ 接口回复 -->
+      <!-- ④ 接口回复 -->
       <section class="page hidden" id="page-api">
         <div class="card">
           <div class="card-head"><h2>添加接口回复</h2></div>
@@ -153,7 +236,7 @@
               <textarea id="api-body" rows="2" spellcheck="false" placeholder='{"city": "{keyword}", "text": "{text}"}'></textarea>
             </div>
             <div class="field grow2">
-              <label for="api-result-path">结果字段（JSON 路径，留空则用整段响应文本）</label>
+              <label for="api-result-path">结果字段（JSON 路径，留空则用整段响应）</label>
               <input id="api-result-path" type="text" placeholder="例如 data.text 或 content" autocomplete="off" />
             </div>
             <div class="field grow2">
@@ -163,7 +246,8 @@
             <button class="btn teal" type="submit">＋ 添加</button>
           </form>
           <p class="form-error" id="api-error"></p>
-          <p class="tip">可用占位符：<code>{keyword}</code> 命中的关键词 · <code>{text}</code> 完整消息 · <code>{sender}</code> 发送者 · <code>{group}</code> 群 ID。接口返回 JSON 时用「结果字段」取文本（支持 <code>data.list.0.text</code> 这种点号路径），返回纯文本则把结果字段留空。</p>
+          <p class="tip">可用占位符：<code>{keyword}</code> 命中的关键词 · <code>{text}</code> 完整消息 · <code>{sender}</code> 发送者 · <code>{group}</code> 群 ID。接口返回 JSON 时用「结果字段」取内容（支持 <code>data.list.0.text</code> 这种点号路径），返回纯文本则把结果字段留空。</p>
+          <p class="tip">接口也可以返回非文本回复：在结果里放一个带 <code>type</code> 的对象即可，例如 <code>{"type":"image","url":"https://..."}</code>、<code>{"type":"image","urls":["...","..."]}</code>（多张图）、<code>{"type":"link","url":"...","title":"...","description":"..."}</code>、<code>{"type":"card","contactId":"self"}</code>、<code>{"type":"voice","url":"..."}</code>、<code>{"type":"video","url":"..."}</code>。</p>
         </div>
 
         <div class="card">
@@ -176,7 +260,7 @@
         </div>
       </section>
 
-      <!-- ④ 设置 -->
+      <!-- ⑤ 设置 -->
       <section class="page hidden" id="page-settings">
         <div class="card">
           <div class="card-head"><h2>机器人设置</h2></div>

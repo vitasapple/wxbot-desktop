@@ -4,6 +4,28 @@ const { listen } = window.__TAURI__.event;
 
 const $ = (id) => document.getElementById(id);
 const MATCH_LABEL = { contains: '包含关键词', exact: '完全相等', regex: '正则匹配' };
+const REPLY_TYPE_LABEL = { text: '文本', image: '图片', voice: '语音', video: '视频', link: '链接', card: '名片', api: '接口' };
+
+const MEDIA_CFG = {
+  image: {
+    label: '图片文件路径或图片链接（每行一个，可发多张）',
+    placeholder: '例如：C:\\pics\\1.jpg\n或 https://example.com/a.png',
+    accept: '图片',
+    extensions: ['jpg', 'jpeg', 'png', 'gif', 'webp', 'bmp'],
+  },
+  voice: {
+    label: '音频文件路径或音频链接（wav / mp3 / m4a / aac / flac / ogg / amr 等）',
+    placeholder: '例如：C:\\audio\\hello.mp3',
+    accept: '音频',
+    extensions: ['wav', 'mp3', 'm4a', 'aac', 'flac', 'ogg', 'opus', 'webm', 'caf', 'amr'],
+  },
+  video: {
+    label: '视频文件路径或视频链接（mp4 / mov / 3gp 等）',
+    placeholder: '例如：C:\\video\\clip.mp4',
+    accept: '视频',
+    extensions: ['mp4', 'mov', '3gp', '3g2', 'mj2'],
+  },
+};
 
 const app = {
   overview: null,
@@ -281,15 +303,25 @@ $('btn-logout').addEventListener('click', async () => {
 });
 
 // ---------------------------------------------------------------------------
-// 规则（固定回复 + 接口回复共用一份列表）
+// 规则（固定回复 + 接口回复 + 内置任务表共用一份列表）
 // ---------------------------------------------------------------------------
 
 function isApiRule(rule) {
   return rule.action === 'api';
 }
 
+function replyTypeOf(rule) {
+  if (isApiRule(rule)) return 'api';
+  const t = (rule.replyType || 'text').trim();
+  return REPLY_TYPE_LABEL[t] ? t : 'text';
+}
+
 function defaultApi() {
   return { url: '', method: 'GET', body: '', resultPath: '', timeoutSecs: 8, fallback: '' };
+}
+
+function defaultLink() {
+  return { url: '', title: '', description: '', thumbnailUrl: '' };
 }
 
 async function loadRules() {
@@ -300,6 +332,7 @@ async function loadRules() {
 }
 
 function renderRules() {
+  renderTasks();
   renderStaticRules();
   renderApiRules();
 }
@@ -313,6 +346,44 @@ function splitKeywords(raw) {
 
 async function persistRules() {
   return await call('save_rules', { rules: app.rules });
+}
+
+// 一条规则的简短摘要（列表和任务表共用）
+function ruleSummary(rule) {
+  if (isApiRule(rule)) {
+    const api = rule.api || defaultApi();
+    const parts = [`${api.method || 'GET'} ${api.url || ''}`];
+    parts.push(api.resultPath ? `取字段 ${api.resultPath}` : '用整段响应');
+    if (api.fallback) parts.push(`兜底：${api.fallback}`);
+    return parts.join(' · ');
+  }
+  const type = replyTypeOf(rule);
+  if (type === 'image' || type === 'voice' || type === 'video') {
+    const sources = (rule.media && rule.media.source ? rule.media.source : '')
+      .split('\n')
+      .map((s) => s.trim())
+      .filter(Boolean);
+    if (!sources.length) return '（未填写文件）';
+    if (sources.length > 1) return `${sources[0]} 等 ${sources.length} 条`;
+    return sources[0];
+  }
+  if (type === 'link') {
+    const l = rule.link || defaultLink();
+    return `「${l.title || ''}」${l.url || ''}${l.description ? ' · ' + l.description : ''}`;
+  }
+  if (type === 'card') {
+    const id = (rule.card && rule.card.contactId) || '';
+    return id === 'self' ? '机器人自己的名片（self）' : `名片 ${id}`;
+  }
+  return rule.reply || '';
+}
+
+function typeChip(rule) {
+  const type = replyTypeOf(rule);
+  const chip = document.createElement('span');
+  chip.className = 'type-chip ' + type;
+  chip.textContent = REPLY_TYPE_LABEL[type] || '文本';
+  return chip;
 }
 
 // 通用：生成一条规则行（开关 + 主信息 + 删除）
@@ -369,6 +440,89 @@ function keywordLine(rule) {
   return kw;
 }
 
+// ----- 任务表（内置 + 自定义，一览） -----
+
+function renderTasks() {
+  const tbody = $('tasks-tbody');
+  if (!tbody) return;
+  tbody.innerHTML = '';
+  const rules = (app.rules || []).filter((r) => r.builtin);
+  if (!rules.length) {
+    const tr = document.createElement('tr');
+    const td = document.createElement('td');
+    td.colSpan = 5;
+    td.className = 'muted';
+    td.textContent = '还没有内置任务，点右上角「恢复默认任务」可重新载入';
+    tr.appendChild(td);
+    tbody.appendChild(tr);
+  }
+  rules.forEach((rule, index) => {
+    const tr = document.createElement('tr');
+    if (!rule.enabled) tr.className = 'off';
+
+    const tdName = document.createElement('td');
+    tdName.className = 't-name';
+    if (rule.builtin) {
+      const badge = document.createElement('span');
+      badge.className = 'badge-builtin';
+      badge.textContent = '内置';
+      tdName.appendChild(badge);
+    }
+    tdName.appendChild(document.createTextNode(rule.title || '内置任务'));
+    tr.appendChild(tdName);
+
+    const tdKw = document.createElement('td');
+    tdKw.className = 't-kw';
+    tdKw.appendChild(keywordLine(rule));
+    tr.appendChild(tdKw);
+
+    const tdType = document.createElement('td');
+    tdType.appendChild(typeChip(rule));
+    tr.appendChild(tdType);
+
+    const tdContent = document.createElement('td');
+    tdContent.className = 't-content';
+    tdContent.textContent = ruleSummary(rule);
+    tr.appendChild(tdContent);
+
+    const tdSwitch = document.createElement('td');
+    tdSwitch.className = 't-switch';
+    const sw = document.createElement('label');
+    sw.className = 'switch';
+    const cb = document.createElement('input');
+    cb.type = 'checkbox';
+    cb.checked = !!rule.enabled;
+    cb.addEventListener('change', async () => {
+      rule.enabled = cb.checked;
+      const res = await persistRules();
+      if (res.ok) app.rules = res.data;
+      renderRules();
+    });
+    const slider = document.createElement('span');
+    slider.className = 'slider';
+    sw.appendChild(cb);
+    sw.appendChild(slider);
+    tdSwitch.appendChild(sw);
+    tr.appendChild(tdSwitch);
+
+    tbody.appendChild(tr);
+  });
+
+  const enabledCount = rules.filter((r) => r.enabled).length;
+  $('tasks-summary').textContent = `共 ${rules.length} 条内置任务，已开启 ${enabledCount} 条；内置任务排在匹配顺序最前面，命中第一条即回复。`;
+}
+
+$('btn-reset-builtin').addEventListener('click', async () => {
+  if (!window.confirm('恢复默认任务会把内置任务全部重新开启并还原默认内容，你自己添加的任务不受影响。继续吗？')) return;
+  const res = await call('reset_builtin_rules');
+  if (!res.ok) {
+    alert('恢复默认任务失败：' + res.error);
+    return;
+  }
+  app.rules = res.data;
+  renderRules();
+});
+
 // ----- 固定回复 -----
 
 function renderStaticRules() {
@@ -383,23 +537,76 @@ function renderStaticRules() {
       main.appendChild(keywordLine(rule));
       const meta = document.createElement('div');
       meta.className = 'rule-meta';
-      meta.textContent = `${MATCH_LABEL[rule.match] || rule.match} · 回复：${rule.reply}`;
+      meta.appendChild(typeChip(rule));
+      meta.appendChild(document.createTextNode(`${MATCH_LABEL[rule.match] || rule.match} · ${ruleSummary(rule)}`));
       main.appendChild(meta);
     });
     list.appendChild(li);
   }
 }
 
+// 切换回复类型时，显示对应输入区
+function syncStaticFormType() {
+  const type = $('static-type').value;
+  const isMedia = type === 'image' || type === 'voice' || type === 'video';
+  $('static-reply-text').classList.toggle('hidden', type !== 'text');
+  $('static-reply-media').classList.toggle('hidden', !isMedia);
+  $('static-reply-link').classList.toggle('hidden', type !== 'link');
+  $('static-reply-card').classList.toggle('hidden', type !== 'card');
+  if (isMedia) {
+    const cfg = MEDIA_CFG[type];
+    $('static-media-label').textContent = cfg.label;
+    $('static-media-source').placeholder = cfg.placeholder;
+  }
+  $('static-pick-hint').textContent = '';
+  $('static-error').textContent = '';
+}
+
+$('static-type').addEventListener('change', syncStaticFormType);
+syncStaticFormType();
+
+// 调系统文件选择框（Tauri dialog 插件），返回选中的路径；浏览器预览里失败时返回空串
+async function pickFile(cfg) {
+  try {
+    const res = await invoke('plugin:dialog|open', {
+      options: {
+        multiple: false,
+        directory: false,
+        title: '选择' + cfg.accept + '文件',
+        filters: [{ name: cfg.accept, extensions: cfg.extensions }],
+      },
+    });
+    if (!res) return '';
+    if (Array.isArray(res)) return res[0] || '';
+    if (typeof res === 'string') return res;
+    if (typeof res === 'object') return res.path || res.value || '';
+    return '';
+  } catch (err) {
+    return '';
+  }
+}
+
+$('static-pick').addEventListener('click', async () => {
+  const type = $('static-type').value;
+  const cfg = MEDIA_CFG[type];
+  if (!cfg) return;
+  const picked = await pickFile(cfg);
+  if (!picked) {
+    $('static-pick-hint').textContent = '没选到文件，也可以直接在输入框里粘贴路径或链接';
+    return;
+  }
+  const box = $('static-media-source');
+  const cur = box.value.trim();
+  box.value = cur ? cur + '\n' + picked : picked;
+  $('static-pick-hint').textContent = '已添加：' + picked;
+});
+
 $('static-form').addEventListener('submit', async (event) => {
   event.preventDefault();
   const rawKeywords = $('static-keywords').value.trim();
-  const reply = $('static-reply').value.trim();
+  const type = $('static-type').value;
   if (!rawKeywords) {
     $('static-error').textContent = '请填写关键词';
-    return;
-  }
-  if (!reply) {
-    $('static-error').textContent = '请填写回复内容';
     return;
   }
   const rule = {
@@ -408,9 +615,51 @@ $('static-form').addEventListener('submit', async (event) => {
     action: 'static',
     match: $('static-match').value,
     keywords: splitKeywords(rawKeywords),
-    reply,
+    replyType: type,
+    reply: '',
+    media: { source: '' },
+    link: defaultLink(),
+    card: { contactId: '' },
     api: defaultApi(),
+    builtin: false,
+    title: '',
   };
+
+  if (type === 'text') {
+    rule.reply = $('static-reply').value.trim();
+    if (!rule.reply) {
+      $('static-error').textContent = '请填写回复内容';
+      return;
+    }
+  } else if (type === 'image' || type === 'voice' || type === 'video') {
+    rule.media.source = $('static-media-source').value.trim();
+    if (!rule.media.source) {
+      $('static-error').textContent = '请填写' + REPLY_TYPE_LABEL[type] + '的文件路径或链接';
+      return;
+    }
+  } else if (type === 'link') {
+    rule.link = {
+      url: $('static-link-url').value.trim(),
+      title: $('static-link-title').value.trim(),
+      description: $('static-link-desc').value.trim(),
+      thumbnailUrl: $('static-link-thumb').value.trim(),
+    };
+    if (!rule.link.url) {
+      $('static-error').textContent = '请填写链接地址';
+      return;
+    }
+    if (!rule.link.title) {
+      $('static-error').textContent = '请填写卡片标题';
+      return;
+    }
+  } else if (type === 'card') {
+    rule.card.contactId = $('static-card-id').value.trim();
+    if (!rule.card.contactId) {
+      $('static-error').textContent = '请填写联系人 ID（填 self 表示机器人自己的名片）';
+      return;
+    }
+  }
+
   const res = await call('save_rules', { rules: app.rules.concat([rule]) });
   if (!res.ok) {
     $('static-error').textContent = '保存失败：' + res.error;
@@ -421,6 +670,13 @@ $('static-form').addEventListener('submit', async (event) => {
   renderRules();
   $('static-keywords').value = '';
   $('static-reply').value = '';
+  $('static-media-source').value = '';
+  $('static-link-url').value = '';
+  $('static-link-title').value = '';
+  $('static-link-desc').value = '';
+  $('static-link-thumb').value = '';
+  $('static-card-id').value = '';
+  $('static-pick-hint').textContent = '';
   refreshOverview();
 });
 
@@ -477,7 +733,11 @@ $('api-form').addEventListener('submit', async (event) => {
     action: 'api',
     match: $('api-match').value,
     keywords: splitKeywords(rawKeywords),
+    replyType: 'text',
     reply: '',
+    media: { source: '' },
+    link: defaultLink(),
+    card: { contactId: '' },
     api: {
       url,
       method: $('api-method').value,
@@ -486,6 +746,8 @@ $('api-form').addEventListener('submit', async (event) => {
       timeoutSecs: Number.isFinite(timeout) && timeout > 0 ? timeout : 8,
       fallback: $('api-fallback').value.trim(),
     },
+    builtin: false,
+    title: '',
   };
   const res = await call('save_rules', { rules: app.rules.concat([rule]) });
   if (!res.ok) {

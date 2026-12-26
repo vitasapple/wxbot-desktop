@@ -354,3 +354,70 @@ input.num { width: 76px; flex: none; text-align: center; }
   border: 1px solid #bfb6a4;
 }
 .content::-webkit-scrollbar-track, .logs::-webkit-scrollbar-track { background: transparent; }
+/* ---------- v0.3.0：多类型回复表单 ---------- */
+.field.w-m { flex: 0 0 132px; }
+.form-sub { flex: 1 1 100%; display: flex; flex-wrap: wrap; gap: 8px 10px; align-items: flex-end; min-width: 0; }
+.form-submit { flex: 0 0 auto; }
+.type-chip {
+  display: inline-block;
+  margin-right: 5px;
+  padding: 0 7px;
+  border: 1.5px solid var(--ink);
+  border-radius: 8px;
+  font-size: 11.5px;
+  font-weight: 800;
+  background: var(--teal-soft);
+  white-space: nowrap;
+}
+.type-chip.image { background: #d9ecff; }
+.type-chip.voice { background: var(--yellow); }
+.type-chip.video { background: #e6dbfb; }
+.type-chip.link { background: #cdeee6; }
+.type-chip.card { background: var(--pink); }
+.type-chip.api { background: var(--pink); }
+.badge-builtin {
+  display: inline-block;
+  padding: 0 6px;
+  margin-right: 5px;
+  border: 1.5px solid var(--ink);
+  border-radius: 7px;
+  background: var(--yellow);
+  font-size: 11px;
+  font-weight: 800;
+}
+
+/* ---------- 任务表 ---------- */
+.table-wrap {
+  max-height: 372px;
+  overflow: auto;
+  border: 2px solid var(--ink);
+  border-radius: 12px;
+  background: #fffdf7;
+}
+.task-table { width: 100%; border-collapse: collapse; font-size: 12.5px; }
+.task-table th {
+  position: sticky;
+  top: 0;
+  z-index: 1;
+  text-align: left;
+  padding: 7px 9px;
+  background: var(--side);
+  border-bottom: 2px solid var(--ink);
+  font-weight: 800;
+  white-space: nowrap;
+}
+.task-table td {
+  padding: 6px 9px;
+  border-bottom: 1.5px dashed #e6dfcf;
+  vertical-align: middle;
+  word-break: break-all;
+}
+.task-table tr:last-child td { border-bottom: none; }
+.task-table tr.off { opacity: 0.5; }
+.task-table td.t-name { font-weight: 800; white-space: nowrap; }
+.task-table td.t-kw { white-space: normal; }
+.task-table td.t-switch { width: 52px; }
+.task-table .kw-chip { margin: 1px 4px 1px 0; font-size: 12px; }
+.task-table .type-chip { margin: 0; }
+.task-table td.t-content { color: #4a443b; }
+#tasks-summary { margin: 8px 0 0; }

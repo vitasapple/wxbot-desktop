@@ -94,6 +94,34 @@ impl Daemon {
         parse_json(resp, "POST", path).await
     }
 
+    /// 上传图片 / 语音 / 视频等源文件到 daemon，返回 `sourceId`（发送媒体时要用）。
+    /// 大文件上传可能较慢，单独放宽超时。
+    pub async fn upload_bytes(&self, account: &str, file_name: &str, mime: &str, bytes: Vec<u8>) -> Result<String, String> {
+        let token = self.token()?;
+        let part = reqwest::multipart::Part::bytes(bytes)
+            .file_name(file_name.to_string())
+            .mime_str(mime)
+            .map_err(|e| format!("设置文件类型失败：{e}"))?;
+        let form = reqwest::multipart::Form::new().part("file", part);
+        let path = format!("/v1/accounts/{}/uploads", enc(account));
+        let resp = self
+            .http
+            .post(format!("{}{}", self.base, path))
+            .header("Authorization", format!("Bearer {token}"))
+            .header("Accept", "application/json")
+            .multipart(form)
+            .timeout(Duration::from_secs(300))
+            .send()
+            .await
+            .map_err(|e| format!("上传媒体失败：{e}"))?;
+        let value = parse_json(resp, "POST", &path).await?;
+        value
+            .get("id")
+            .and_then(|v| v.as_str())
+            .map(|s| s.to_string())
+            .ok_or_else(|| "上传成功但没有返回文件 ID".to_string())
+    }
+
     /// 获取二进制响应（用于二维码 PNG），返回 (content-type, bytes)。
     pub async fn get_bytes(&self, path: &str) -> Result<(String, Vec<u8>), String> {
         let token = self.token()?;
