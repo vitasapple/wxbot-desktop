@@ -60,31 +60,32 @@ jobs:
         shell: pwsh
         run: |
           New-Item -ItemType Directory -Force -Path dist | Out-Null
-          Copy-Item "src-tauri/target/release/bundle/nsis/wxbot_0.8.1_x64-setup.exe" "dist/wxbot_0.8.1.exe"
-          Get-Item "dist/wxbot_0.8.1.exe" | Select-Object Name, Length
+          Copy-Item "src-tauri/target/release/bundle/nsis/wxbot_0.9.0_x64-setup.exe" "dist/wxbot_0.9.0.exe"
+          Get-Item "dist/wxbot_0.9.0.exe" | Select-Object Name, Length
 
       - name: Upload installer artifact
         uses: actions/upload-artifact@v4
         with:
           name: wxbot-windows-installer
-          path: dist/wxbot_0.8.1.exe
+          path: dist/wxbot_0.9.0.exe
           if-no-files-found: error
 
       - name: Attach files to GitHub Release
         uses: softprops/action-gh-release@v2
         with:
-          tag_name: v0.8.1
-          name: wxbot v0.8.1（修复晋江等城市天气查不到）
+          tag_name: v0.9.0
+          name: wxbot v0.9.0（接入和风天气 + 天气支持明天/日期）
           body: |
             ## 下载
 
-            **v0.8.1 更新**
-            - 🌤️ **修复天气查询提示「没找到城市」**：例如发送「晋江天气」查不到晋江（Open-Meteo 城市库缺少国内县级市和部分地级市，如晋江、泉州）
-            - 现在 Open-Meteo 查不到时会自动改用 OpenStreetMap 的 Photon 城市库兜底，优先选「市」级行政区（不会把同名河流、村子当城市），并显示所属省市，如「晋江市（福建省 泉州市）」
-            - 支持「晋江天气」「天气 晋江市」「石狮天气」等县级市写法
+            **v0.9.0 更新**
+            - 🌤️ **天气接入和风天气（QWeather）**：打开「设置 → 天气数据源」，填入和风控制台的 **API Host**（形如 `abc123xyz.re.qweatherapi.com`，在 和风控制台 → 设置 查看）和 **API Key**，天气查询自动改用和风天气，国内城市、县级市（晋江、石狮等）更准
+            - 天气数据源可选「自动（填了和风就用和风）/ 和风天气 / Open-Meteo」，不填也照常免费用 Open-Meteo；设置页新增「测试天气查询」按钮，填城市即可当场验证
+            - 📅 **天气默认查今天**，也可以指定日期：`明天泉州天气`、`后天晋江天气`、`大后天石狮天气`、`周六泉州天气`、`12月28日泉州天气`、`12-28 厦门天气`、`2026年12月27日福州天气`（最多未来 15 天；日期已过、不存在或太远会直接提示）
+            - 查未来日期时回复当天预报（天气、高低温、降水概率、穿衣建议）；回复末尾标注数据来源
 
             **安装**
-            只需下载 **`wxbot_0.8.1.exe`** 这一个文件，双击安装即可（安装包已内置后台程序 wx.exe，不需要再下别的文件）。安装前会自动结束旧版 wx.exe / wxbot.exe。
+            只需下载 **`wxbot_0.9.0.exe`** 这一个文件，双击安装即可（安装包已内置后台程序 wx.exe，不需要再下别的文件）。安装前会自动结束旧版 wx.exe / wxbot.exe。
 
             ## 第八版改动（v0.8.0）
 
@@ -110,4 +111,4 @@ jobs:
             - 接口返回支持 `{"type":"forward","alias":"资料"}`
             - 安装包继续内置钩子：安装 / 卸载前自动结束正在运行的 wxbot / wx 后台服务
           files: |
-            dist/wxbot_0.8.1.exe
+            dist/wxbot_0.9.0.exe

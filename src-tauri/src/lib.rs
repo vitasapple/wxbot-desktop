@@ -960,6 +960,16 @@ fn bot_status(app: AppHandle) -> BotStatus {
     status
 }
 
+/// 「设置 → 测试天气」：用当前天气数据源查一次，返回拼好的回复文案（失败原因也会写在文案里）。
+#[tauri::command]
+async fn test_weather(app: AppHandle, city: String) -> Result<String, String> {
+    let state = app.state::<AppState>();
+    let settings = state.settings.lock().unwrap().clone();
+    let http = state.daemon.http.clone();
+    let q = features::weather_query_for(&city);
+    Ok(features::weather_text(&http, &q, &settings).await)
+}
+
 #[tauri::command]
 fn get_logs(state: State<AppState>) -> Vec<LogItem> {
     let logs: Vec<LogItem> = state.logs.lock().unwrap().iter().cloned().collect();
@@ -1079,6 +1089,7 @@ pub fn run() {
             delete_schedule,
             get_settings,
             save_settings,
+            test_weather,
             get_app_info,
             start_bot,
             stop_bot,

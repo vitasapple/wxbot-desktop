@@ -10,6 +10,7 @@ use serde_json::Value;
 use tauri::{AppHandle, Manager};
 
 use crate::daemon::{enc, Daemon};
+use crate::settings::Settings;
 use crate::AppState;
 
 // ---------------------------------------------------------------------------
@@ -35,7 +36,7 @@ const CATALOG: &[Meta] = &[
         name: "天气查询",
         emoji: "🌤️",
         category: "tool",
-        desc: "查今天天气和穿衣建议（Open-Meteo + OpenStreetMap 免费接口，不用申请 Key，县级市如晋江、石狮也能查）。发「天气 北京」「晋江天气」或「北京天气」；只发「天气」会按机器人所在电脑的 IP 定位当前城市。",
+        desc: "查今天天气和穿衣建议。默认用 Open-Meteo（免费免 Key）；在「设置」里填好和风天气 API Host / Key 后自动改用和风天气（国内更准，县级市如晋江、石狮也能查）。发「天气 北京」「晋江天气」或「北京天气」；只发「天气」会按机器人所在电脑的 IP 定位当前城市。",
         keywords: &["天气", "天气 北京", "北京天气"],
         example: "天气 北京 / 北京天气 / 天气",
         online: true,
@@ -253,10 +254,33 @@ pub fn save_checkins(path: &Path, store: &CheckinStore) -> Result<(), String> {
 // 触发匹配（只看文本 + 开关，不联网）
 // ---------------------------------------------------------------------------
 
+/// 一条天气查询：城市（空=按 IP 定位）+ 要查哪天（默认今天）。
+#[derive(Clone, Debug, PartialEq)]
+pub struct WeatherQuery {
+    pub city: String,
+    /// 距今天的偏移天数：0=今天，1=明天，2=后天…
+    pub day_offset: i64,
+    /// 标题里用的日期说法：今日 / 明日 / 后天 / 大后天 / 12-27
+    pub label: String,
+    /// 日期写得不对或超出范围时的友好提示（有值时直接回复它）
+    pub error: Option<String>,
+}
+
+impl WeatherQuery {
+    fn today(city: String) -> Self {
+        WeatherQuery {
+            city,
+            day_offset: 0,
+            label: "今日".to_string(),
+            error: None,
+        }
+    }
+}
+
 #[derive(Debug, PartialEq)]
 pub enum FeatureRequest {
     Menu,
-    Weather(String),
+    Weather(WeatherQuery),
     Hitokoto,
     Cat,
     Dog,
@@ -292,8 +316,8 @@ pub fn match_feature(store: &FeatureStore, text: &str) -> Option<FeatureHit> {
     }
 
     if store.is_on("weather") {
-        if let Some(city) = parse_weather(t) {
-            return hit("weather", "天气查询", FeatureRequest::Weather(city));
+        if let Some(q) = parse_weather(t) {
+            return hit("weather", "天气查询", FeatureRequest::Weather(q));
         }
     }
     if store.is_on("checkin") {
@@ -358,8 +382,13 @@ fn clean_city(raw: &str) -> String {
     s.chars().take(16).collect()
 }
 
-/// 从消息里解析天气查询的城市（空串表示按 IP 定位）。
-pub fn parse_weather(text: &str) -> Option<String> {
+/// 从消息里解析天气查询：城市（空串表示按 IP 定位）+ 查哪天（没写就默认今天）。
+pub fn parse_weather(text: &str) -> Option<WeatherQuery> {
+    parse_weather_at(text, beijing_today_days())
+}
+
+/// 同 `parse_weather`，但把「今天」固定为 `today`（自 1970-01-01 起的天数，北京时间），方便单测。
+pub fn parse_weather_at(text: &str, today: i64) -> Option<WeatherQuery> {
     let t = text
         .trim()
         .trim_end_matches(|c: char| matches!(c, '?' | '？' | '。' | '!' | '！' | '~' | '～'))
@@ -367,6 +396,291 @@ pub fn parse_weather(text: &str) -> Option<String> {
     if t.is_empty() || !t.contains("天气") {
         return None;
     }
+    let (rest, when) = strip_weather_when(t, today);
+    match when {
+        Err(e) => Some(WeatherQuery {
+            city: String::new(),
+            day_offset: 0,
+            label: String::new(),
+            error: Some(e),
+        }),
+        Ok(w) => {
+            let city = parse_weather_city(&rest)?;
+            match w {
+                Some((offset, label)) => Some(WeatherQuery {
+                    city,
+                    day_offset: offset,
+                    label,
+                    error: None,
+                }),
+                None => Some(WeatherQuery::today(city)),
+            }
+        }
+    }
+}
+
+/// 北京时间的「今天」，自 1970-01-01 起的天数。
+fn beijing_today_days() -> i64 {
+    let secs = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|d| d.as_secs())
+        .unwrap_or(0);
+    ((secs + 8 * 3600) / 86400) as i64
+}
+
+fn days_from_civil(y: i64, m: u32, d: u32) -> i64 {
+    let y = if m <= 2 { y - 1 } else { y };
+    let era = if y >= 0 { y } else { y - 399 } / 400;
+    let yoe = (y - era * 400) as u64;
+    let mp = if m > 2 { (m - 3) as u64 } else { (m + 9) as u64 };
+    let doy = (153 * mp + 2) / 5 + d as u64 - 1;
+    let doe = yoe * 365 + yoe / 4 - yoe / 100 + doy;
+    era * 146097 + doe as i64 - 719468
+}
+
+fn days_in_month(y: i64, m: u32) -> u32 {
+    match m {
+        1 | 3 | 5 | 7 | 8 | 10 | 12 => 31,
+        4 | 6 | 9 | 11 => 30,
+        2 => {
+            if (y % 4 == 0 && y % 100 != 0) || y % 400 == 0 {
+                29
+            } else {
+                28
+            }
+        }
+        _ => 0,
+    }
+}
+
+/// 把用户写的「几月几号」换算成距今天的天数（只接受今天及未来 15 天内）。
+fn resolve_weather_date(y_opt: Option<i64>, m: u32, d: u32, today: i64) -> Result<i64, String> {
+    const RANGE_TIP: &str = "只能查今天和未来 15 天内的天气，比如：明天泉州天气、12月28日泉州天气";
+    if !(1..=12).contains(&m) || d == 0 || d > 31 {
+        return Err(format!("日期「{m}月{d}日」不存在，{RANGE_TIP}"));
+    }
+    let (ty, _, _) = civil_from_days(today);
+    if let Some(y) = y_opt {
+        if d > days_in_month(y, m) {
+            return Err(format!("日期「{y}年{m}月{d}日」不存在，{RANGE_TIP}"));
+        }
+        let off = days_from_civil(y, m, d) - today;
+        if off < 0 {
+            return Err(format!("{y}年{m}月{d}日已经过去了，{RANGE_TIP}"));
+        }
+        if off > 15 {
+            return Err(format!("{y}年{m}月{d}日太远了，{RANGE_TIP}"));
+        }
+        return Ok(off);
+    }
+    let mut y = ty;
+    if d > days_in_month(y, m) {
+        return Err(format!("日期「{m}月{d}日」不存在，{RANGE_TIP}"));
+    }
+    let mut off = days_from_civil(y, m, d) - today;
+    if off < 0 {
+        // 没写年份且日期已过：按明年算（例如 12 月底问「1月2日」）
+        y += 1;
+        if d > days_in_month(y, m) {
+            return Err(format!("日期「{m}月{d}日」不存在，{RANGE_TIP}"));
+        }
+        off = days_from_civil(y, m, d) - today;
+    }
+    if off > 15 {
+        return Err(format!("{m}月{d}日太远了，{RANGE_TIP}"));
+    }
+    Ok(off)
+}
+
+fn weekday_num(c: char) -> Option<i64> {
+    match c {
+        '一' => Some(0),
+        '二' => Some(1),
+        '三' => Some(2),
+        '四' => Some(3),
+        '五' => Some(4),
+        '六' => Some(5),
+        '日' | '天' => Some(6),
+        _ => None,
+    }
+}
+
+/// 从消息里把「哪天」这个词摘掉，返回 (剩下的文本, 日期结果)。
+/// 日期结果：Ok(None)=没写日期（默认今天）；Ok(Some((偏移天数, 标题日期)))；Err=日期不合法。
+fn strip_weather_when(
+    t: &str,
+    today: i64,
+) -> (String, Result<Option<(i64, String)>, String>) {
+    // 1) 相对日期词：大后天 / 明天 / 明日 / 后天 / 今天 / 今日（取最先出现的一个，长词优先）
+    const REL: &[(&str, i64, &str)] = &[
+        ("大后天", 3, "大后天"),
+        ("明天", 1, "明日"),
+        ("明日", 1, "明日"),
+        ("后天", 2, "后天"),
+        ("今天", 0, "今日"),
+        ("今日", 0, "今日"),
+    ];
+    let mut best: Option<(usize, usize, i64, &str)> = None;
+    for (kw, off, label) in REL {
+        if let Some(pos) = t.find(kw) {
+            let better = match best {
+                None => true,
+                Some((bp, bl, _, _)) => pos < bp || (pos == bp && kw.len() > bl),
+            };
+            if better {
+                best = Some((pos, kw.len(), *off, label));
+            }
+        }
+    }
+    if let Some((pos, len, off, label)) = best {
+        let mut rest = String::new();
+        rest.push_str(&t[..pos]);
+        rest.push(' ');
+        rest.push_str(&t[pos + len..]);
+        return (rest, Ok(Some((off, label.to_string()))));
+    }
+
+    // 2) 星期几：周六 / 星期六 / 礼拜天
+    let chars: Vec<(usize, char)> = t.char_indices().collect();
+    for i in 0..chars.len() {
+        let (idx, c) = chars[i];
+        let (skip, wd_idx) = if c == '周' || c == '星' || c == '礼' {
+            if c == '周' {
+                (1, i + 1)
+            } else if c == '星' && i + 2 < chars.len() && chars[i + 1].1 == '期' {
+                (2, i + 2)
+            } else if c == '礼' && i + 2 < chars.len() && chars[i + 1].1 == '拜' {
+                (2, i + 2)
+            } else {
+                continue;
+            }
+        } else {
+            continue;
+        };
+        if let Some(&(_, wc)) = chars.get(wd_idx) {
+            if let Some(target) = weekday_num(wc) {
+                let end = chars[wd_idx].0 + wc.len_utf8();
+                let today_w = (today + 3).rem_euclid(7);
+                let off = (target - today_w).rem_euclid(7);
+                let (_y, m, d) = civil_from_days(today + off);
+                let mut rest = String::new();
+                rest.push_str(&t[..idx]);
+                rest.push(' ');
+                rest.push_str(&t[end..]);
+                let label = format!("{m:02}-{d:02}");
+                let _ = skip;
+                return (rest, Ok(Some((off, label))));
+            }
+        }
+    }
+
+    // 3) 具体日期：2026-12-27 / 2026年12月27日 / 12月27日 / 12月27号 / 12-27 / 12/27
+    let bytes = t.as_bytes();
+    let mut i = 0;
+    while i < bytes.len() {
+        if !bytes[i].is_ascii_digit() {
+            i += 1;
+            continue;
+        }
+        let start = i;
+        let read_num = |from: usize| -> (i64, usize) {
+            let mut j = from;
+            while j < bytes.len() && bytes[j].is_ascii_digit() {
+                j += 1;
+            }
+            (t[from..j].parse::<i64>().unwrap_or(0), j)
+        };
+        let (n1, j1) = read_num(i);
+        let rest1 = &t[j1..];
+        // 12月27日
+        if rest1.starts_with('月') && n1 >= 1 && n1 <= 12 && j1 - start <= 2 {
+            let (d, j2) = read_num(j1 + '月'.len_utf8());
+            if j2 > j1 + '月'.len_utf8() && d >= 1 && d <= 31 {
+                let mut end = j2;
+                for suf in ["日", "号"] {
+                    if t[end..].starts_with(suf) {
+                        end += suf.len();
+                    }
+                }
+                let mut rest = String::new();
+                rest.push_str(&t[..start]);
+                rest.push(' ');
+                rest.push_str(&t[end..]);
+                return match resolve_weather_date(None, n1 as u32, d as u32, today) {
+                    Ok(off) => (rest, Ok(Some((off, format!("{:02}-{:02}", n1, d))))),
+                    Err(e) => (rest, Err(e)),
+                };
+            }
+        }
+        // 2026-12-27 / 2026/12/27 / 2026年12月27日
+        let sep_year_len = if rest1.starts_with('年') {
+            '年'.len_utf8()
+        } else if rest1.starts_with('-') || rest1.starts_with('/') {
+            1
+        } else {
+            0
+        };
+        if sep_year_len > 0 && j1 - start == 4 {
+            let m_start = j1 + sep_year_len;
+            let (m, j2) = read_num(m_start);
+            if j2 > m_start && (1..=12).contains(&m) {
+                let tail = &t[j2..];
+                let sep2_len = if tail.starts_with('月') {
+                    '月'.len_utf8()
+                } else if tail.starts_with('-') || tail.starts_with('/') {
+                    1
+                } else {
+                    0
+                };
+                if sep2_len > 0 {
+                    let d_start = j2 + sep2_len;
+                    let (d, j3) = read_num(d_start);
+                    if j3 > d_start && (1..=31).contains(&d) {
+                        let mut end = j3;
+                        for suf in ["日", "号"] {
+                            if t[end..].starts_with(suf) {
+                                end += suf.len();
+                            }
+                        }
+                        let mut rest = String::new();
+                        rest.push_str(&t[..start]);
+                        rest.push(' ');
+                        rest.push_str(&t[end..]);
+                        return match resolve_weather_date(Some(n1), m as u32, d as u32, today) {
+                            Ok(off) => (rest, Ok(Some((off, format!("{n1}-{m:02}-{d:02}"))))),
+                            Err(e) => (rest, Err(e)),
+                        };
+                    }
+                }
+            }
+        }
+        // 12-27 / 12/27
+        if (rest1.starts_with('-') || rest1.starts_with('/')) && j1 - start <= 2 && n1 >= 1 && n1 <= 12 {
+            let (d, j2) = read_num(j1 + 1);
+            if j2 > j1 + 1 && d >= 1 && d <= 31 {
+                let mut rest = String::new();
+                rest.push_str(&t[..start]);
+                rest.push(' ');
+                rest.push_str(&t[j2..]);
+                return match resolve_weather_date(None, n1 as u32, d as u32, today) {
+                    Ok(off) => (rest, Ok(Some((off, format!("{:02}-{:02}", n1, d))))),
+                    Err(e) => (rest, Err(e)),
+                };
+            }
+        }
+        i = j1.max(i + 1);
+    }
+
+    (t.to_string(), Ok(None))
+}
+
+/// 从去掉日期词后的文本里解析城市（空串表示按 IP 定位）。
+fn parse_weather_city(raw: &str) -> Option<String> {
+    let t = raw
+        .trim()
+        .trim_matches(|c: char| c.is_whitespace() || matches!(c, '：' | ':' | '，' | ',' | '、'))
+        .trim();
+    let t_lead = t.trim_start_matches(|c: char| matches!(c, '的' | ' '));
     const NO_CITY: &[&str] = &[
         "天气",
         "天气预报",
@@ -377,44 +691,47 @@ pub fn parse_weather(text: &str) -> Option<String> {
         "查天气",
         "查询天气",
         "查一下天气",
-        "今天天气",
-        "今天天气怎么样",
-        "今天天气如何",
         "现在天气",
         "现在天气怎么样",
     ];
-    if NO_CITY.contains(&t) {
+    if t_lead.is_empty() || NO_CITY.contains(&t_lead) {
         return Some(String::new());
     }
+    let chatty = |s: &str| {
+        s.chars()
+            .any(|c| matches!(c, '真' | '很' | '太' | '好' | '不' | '挺' | '也' | '还' | '啥' | '呢' | '啊' | '呀' | '吧' | '么'))
+    };
 
     // 「天气 北京」「天气：北京」「查天气 北京」「天气北京」
     for p in ["天气查询", "天气预报", "查天气", "天气"] {
-        if let Some(rest) = t.strip_prefix(p) {
-            if rest.len() < t.len() {
-                let r = rest
-                    .trim_start_matches(|c: char| c.is_whitespace() || matches!(c, '：' | ':' | '，' | ',' | '-' | '—'))
-                    .trim();
-                if !r.is_empty()
-                    && r.chars().count() <= 16
-                    && !r.contains("怎么样")
-                    && !r.contains("如何")
-                    && !r.contains("吗")
-                    && !r.contains("天气")
-                {
-                    return Some(clean_city(r));
-                }
+        if let Some(rest) = t_lead.strip_prefix(p) {
+            const SEPS: &[char] = &[' ', '\t', '：', ':', '，', ',', '-', '—'];
+            let r = rest.trim_start_matches(SEPS).trim();
+            let had_sep = r.len() != rest.len();
+            if !r.is_empty()
+                && r.chars().count() <= 16
+                && !r.contains("怎么样")
+                && !r.contains("如何")
+                && !r.contains("吗")
+                && !r.contains("天气")
+                && (had_sep || !chatty(r))
+            {
+                return Some(clean_city(r));
             }
         }
     }
 
     // 「北京天气」「北京的天气」「北京天气预报」
     for suffix in ["天气预报", "的天气", "天气"] {
-        if let Some(prefix) = t.strip_suffix(suffix) {
+        if let Some(prefix) = t_lead.strip_suffix(suffix) {
             let city = prefix.trim().trim_end_matches(|c: char| matches!(c, '的' | ' '));
-            if !city.is_empty() && city.chars().count() <= 12 && !city.contains("天气") {
-                if matches!(city, "今天" | "明天" | "现在" | "这里" | "这边") {
-                    return Some(String::new());
-                }
+            if !city.is_empty()
+                && city.chars().count() <= 12
+                && !city.contains("天气")
+                && !city.contains("怎么样")
+                && !city.contains("如何")
+                && !chatty(city)
+            {
                 return Some(clean_city(city));
             }
         }
@@ -506,7 +823,13 @@ pub async fn execute(
             };
             FeatureAction::Text(menu_text(&store))
         }
-        FeatureRequest::Weather(city) => run_weather(&daemon.http, &city).await,
+        FeatureRequest::Weather(q) => {
+            let settings = {
+                let state = app.state::<AppState>();
+                state.settings.lock().unwrap().clone()
+            };
+            run_weather(&daemon.http, &q, &settings).await
+        }
         FeatureRequest::Hitokoto => run_hitokoto(&daemon.http).await,
         FeatureRequest::Cat => run_cat(&daemon.http).await,
         FeatureRequest::Dog => run_dog(&daemon.http).await,
@@ -808,57 +1131,409 @@ async fn locate_city(
     Err(format!("没找到城市「{city}」，换个写法试试，比如：天气 北京"))
 }
 
-async fn run_weather(http: &reqwest::Client, city: &str) -> FeatureAction {
-    let (place, region, lat, lon) = match locate_city(http, city).await {
-        Ok(v) => v,
-        Err(e) => return FeatureAction::Text(e),
+async fn run_weather(
+    http: &reqwest::Client,
+    q: &WeatherQuery,
+    settings: &Settings,
+) -> FeatureAction {
+    FeatureAction::Text(weather_text(http, q, settings).await)
+}
+
+/// 「设置 → 测试天气」用：把输入当作城市名（留空=按 IP 定位），查今天天气。
+pub fn weather_query_for(city: &str) -> WeatherQuery {
+    WeatherQuery::today(city.trim().to_string())
+}
+
+/// 拼天气标题行：`{emoji} {地点} {今日/明日/后天/日期}天气（省 市） 12-27`。
+fn weather_heading(emoji: &str, place: &str, region: &str, q: &WeatherQuery, date: &str) -> String {
+    let label = if q.label.is_empty() { "今日" } else { q.label.as_str() };
+    let mut head = match label {
+        "今日" | "明日" | "后天" | "大后天" => format!("{emoji} {place} {label}天气"),
+        l => format!("{emoji} {place} {l} 天气"),
     };
+    if !region.is_empty() {
+        head.push_str(&format!("（{region}）"));
+    }
+    if !date.is_empty() && !label.contains(date) {
+        head.push_str(&format!(" {date}"));
+    }
+    head
+}
+
+fn weather_rain(pop: f64) -> String {
+    if pop >= 50.0 {
+        format!(" · 降水概率 {pop:.0}%（记得带伞☔）")
+    } else if pop > 0.0 {
+        format!(" · 降水概率 {pop:.0}%")
+    } else {
+        String::new()
+    }
+}
+
+/// 查询天气并拼好回复文案（内置玩法与「设置 → 测试天气」共用）。
+/// 默认查今天；`q.day_offset` > 0 时查对应日期的预报。
+pub async fn weather_text(http: &reqwest::Client, q: &WeatherQuery, settings: &Settings) -> String {
+    if let Some(e) = &q.error {
+        return e.clone();
+    }
+    if !(0..=15).contains(&q.day_offset) {
+        return "只能查今天和未来 15 天内的天气，比如：明天泉州天气、12月28日泉州天气".to_string();
+    }
+    if settings.use_qweather() {
+        if !settings.qweather_ready() {
+            return "还没配置和风天气：打开「设置」页填好 API Host 和 API Key，或把天气数据源改成 Open-Meteo。".to_string();
+        }
+        return match weather_text_qweather(http, q, settings).await {
+            Ok(text) => text,
+            Err(e) => format!(
+                "和风天气查询失败（{e}）。可以到「设置」页检查 API Host / API Key，或把天气数据源改成 Open-Meteo。"
+            ),
+        };
+    }
+    weather_text_openmeteo(http, q).await
+}
+
+async fn weather_text_openmeteo(http: &reqwest::Client, q: &WeatherQuery) -> String {
+    let (place, region, lat, lon) = match locate_city(http, &q.city).await {
+        Ok(v) => v,
+        Err(e) => return e,
+    };
+    let idx = q.day_offset.max(0);
+    let days = (idx + 1).clamp(1, 16);
     let url = format!(
-        "https://api.open-meteo.com/v1/forecast?latitude={lat:.4}&longitude={lon:.4}&current=temperature_2m,relative_humidity_2m,apparent_temperature,weather_code,wind_speed_10m&daily=temperature_2m_max,temperature_2m_min,precipitation_probability_max,weather_code&timezone=auto&forecast_days=1"
+        "https://api.open-meteo.com/v1/forecast?latitude={lat:.4}&longitude={lon:.4}&current=temperature_2m,relative_humidity_2m,apparent_temperature,weather_code,wind_speed_10m&daily=temperature_2m_max,temperature_2m_min,precipitation_probability_max,weather_code&timezone=auto&forecast_days={days}"
     );
     let v = match fetch_json(http, &url).await {
         Ok(v) => v,
-        Err(e) => return FeatureAction::Text(format!("天气接口暂时不可用（{e}），稍后再试试～")),
+        Err(e) => return format!("天气接口暂时不可用（{e}），稍后再试试～"),
     };
-    let temp = fnum(&v, "/current/temperature_2m", 0.0);
-    let feels = fnum(&v, "/current/apparent_temperature", temp);
-    let hum = fnum(&v, "/current/relative_humidity_2m", 0.0);
-    let wind = fnum(&v, "/current/wind_speed_10m", 0.0);
-    let code = v
-        .pointer("/current/weather_code")
+    let i = idx.to_string();
+    let tmax = fnum(&v, &format!("/daily/temperature_2m_max/{i}"), f64::NAN);
+    let tmin = fnum(&v, &format!("/daily/temperature_2m_min/{i}"), f64::NAN);
+    if tmin.is_nan() || tmax.is_nan() {
+        return "没查到那天的天气预报（可能超出可查范围了），换个近一点的日期试试～".to_string();
+    }
+    let pop = fnum(&v, &format!("/daily/precipitation_probability_max/{i}"), 0.0);
+    let day_code = v
+        .pointer(&format!("/daily/weather_code/{i}"))
         .and_then(|x| x.as_i64())
         .unwrap_or(0);
-    let tmax = fnum(&v, "/daily/temperature_2m_max/0", temp);
-    let tmin = fnum(&v, "/daily/temperature_2m_min/0", temp);
-    let pop = fnum(&v, "/daily/precipitation_probability_max/0", 0.0);
-    let day_code = v
-        .pointer("/daily/weather_code/0")
-        .and_then(|x| x.as_i64())
-        .unwrap_or(code);
     let date = v
-        .pointer("/daily/time/0")
+        .pointer(&format!("/daily/time/{i}"))
         .and_then(|x| x.as_str())
         .and_then(|s| s.get(s.len().saturating_sub(5)..))
         .unwrap_or("");
     let emoji = weather_emoji(day_code);
     let desc = weather_desc(day_code);
-    let rain = if pop >= 50.0 {
-        format!(" · 降水概率 {pop:.0}%（记得带伞☔）")
+    let rain = weather_rain(pop);
+    let head = weather_heading(emoji, &place, &region, q, date);
+    if q.day_offset == 0 {
+        let temp = fnum(&v, "/current/temperature_2m", 0.0);
+        let feels = fnum(&v, "/current/apparent_temperature", temp);
+        let hum = fnum(&v, "/current/relative_humidity_2m", 0.0);
+        let wind = fnum(&v, "/current/wind_speed_10m", 0.0);
+        let code = v
+            .pointer("/current/weather_code")
+            .and_then(|x| x.as_i64())
+            .unwrap_or(day_code);
+        format!(
+            "{head}\n当前：{} {temp:.1}℃（体感 {feels:.1}℃）\n湿度 {hum:.0}% · 风速 {wind:.1} km/h\n今日：{tmin:.1}℃ ~ {tmax:.1}℃{rain}\n{}\n数据来源：Open-Meteo",
+            weather_desc(code),
+            clothing_advice(tmin)
+        )
     } else {
-        format!(" · 降水概率 {pop:.0}%")
+        format!(
+            "{head}\n预报：{desc} {tmin:.1}℃ ~ {tmax:.1}℃{rain}\n{}\n数据来源：Open-Meteo",
+            clothing_advice(tmin)
+        )
+    }
+}
+
+// ----------------------------- 和风天气（QWeather）-----------------------------
+
+fn qweather_base(host: &str) -> String {
+    let h = host.trim().trim_end_matches('/');
+    if h.starts_with("http://") || h.starts_with("https://") {
+        h.to_string()
+    } else {
+        format!("https://{h}")
+    }
+}
+
+fn qweather_err_text(status: u16, body: &str) -> String {
+    let title = serde_json::from_str::<Value>(body)
+        .ok()
+        .and_then(|v| {
+            v.pointer("/error/title")
+                .and_then(|x| x.as_str())
+                .map(|s| s.to_string())
+        })
+        .unwrap_or_default();
+    let reason = match status {
+        400 => "参数或城市不对",
+        401 => "API Key 认证失败，请检查 API Key",
+        403 => "API Host 不对、没有权限或额度不足，请检查 API Host / Key",
+        404 => "接口路径不存在",
+        429 => "请求太频繁或额度用完了，稍后再试",
+        _ => "接口返回异常",
     };
-    let mut head = format!("{emoji} {place} 今日天气");
-    if !region.is_empty() {
-        head.push_str(&format!("（{region}）"));
+    if title.is_empty() {
+        format!("HTTP {status}（{reason}）")
+    } else {
+        format!("HTTP {status} {title}（{reason}）")
     }
-    if !date.is_empty() {
-        head.push_str(&format!(" {date}"));
+}
+
+async fn qweather_get(
+    http: &reqwest::Client,
+    settings: &Settings,
+    path: &str,
+) -> Result<Value, String> {
+    let url = format!("{}{}", qweather_base(&settings.qweather_host), path);
+    let resp = http
+        .get(&url)
+        .timeout(Duration::from_secs(10))
+        .header("X-QW-Api-Key", settings.qweather_key.trim())
+        .header("User-Agent", "wxbot/0.9")
+        .header("Accept", "application/json")
+        .send()
+        .await
+        .map_err(|e| {
+            if e.is_timeout() {
+                "请求超时".to_string()
+            } else {
+                format!("网络请求失败：{e}")
+            }
+        })?;
+    let status = resp.status();
+    let body = resp.text().await.unwrap_or_default();
+    if !status.is_success() {
+        return Err(qweather_err_text(status.as_u16(), &body));
     }
-    let body = format!(
-        "{head}\n当前：{desc} {temp:.1}℃（体感 {feels:.1}℃）\n湿度 {hum:.0}% · 风速 {wind:.1} km/h\n今日：{tmin:.1}℃ ~ {tmax:.1}℃{rain}\n{}",
-        clothing_advice(tmin)
+    serde_json::from_str::<Value>(&body).map_err(|e| format!("解析接口返回失败：{e}"))
+}
+
+fn qweather_name_matches(query: &str, name: &str) -> bool {
+    let q = query
+        .trim()
+        .trim_end_matches(|c| matches!(c, '市' | '县' | '区' | '省'));
+    let n = name
+        .trim()
+        .trim_end_matches(|c| matches!(c, '市' | '县' | '区' | '省'));
+    !q.is_empty() && !n.is_empty() && (n == q || n.contains(q) || q.contains(n))
+}
+
+fn json_code(v: Option<&Value>) -> String {
+    match v {
+        Some(Value::String(s)) => s.trim().to_string(),
+        Some(Value::Number(n)) => n.to_string(),
+        _ => String::new(),
+    }
+}
+
+/// 从和风 GeoAPI `/geo/v2/city/lookup` 的返回里挑出城市。
+/// 返回 (名称, 所属省市, 纬度, 经度)。
+pub fn parse_qweather_city(v: &Value, query: &str) -> Option<(String, String, f64, f64)> {
+    let locs = v.get("location")?.as_array()?;
+    let cjk = has_cjk(query);
+    let chosen = locs
+        .iter()
+        .find(|it| {
+            it.get("name")
+                .and_then(|x| x.as_str())
+                .map(|n| qweather_name_matches(query, n))
+                .unwrap_or(false)
+        })
+        .or_else(|| if cjk { None } else { locs.first() })?;
+    let name = chosen
+        .get("name")
+        .and_then(|x| x.as_str())
+        .map(|s| s.trim())
+        .filter(|s| !s.is_empty())?
+        .to_string();
+    let f = |key: &str| -> Option<f64> {
+        chosen.get(key).and_then(|x| {
+            x.as_str()
+                .and_then(|s| s.trim().parse::<f64>().ok())
+                .or_else(|| x.as_f64())
+        })
+    };
+    let lat = f("lat")?;
+    let lon = f("lon")?;
+    let mut parts: Vec<String> = Vec::new();
+    for key in ["adm1", "adm2"] {
+        if let Some(r) = chosen.get(key).and_then(|x| x.as_str()) {
+            let r = r.trim();
+            if !r.is_empty() && r != name && !parts.iter().any(|x| x == r) {
+                parts.push(r.to_string());
+            }
+        }
+    }
+    Some((name, parts.join(" "), lat, lon))
+}
+
+async fn qweather_locate(
+    http: &reqwest::Client,
+    settings: &Settings,
+    city: &str,
+) -> Result<(String, String, f64, f64), String> {
+    let city = city.trim();
+    if city.is_empty() {
+        // 不带城市：沿用 IP 定位（ipwho.is），拿到经纬度后直接查和风天气
+        let v = fetch_json(http, "https://ipwho.is/?lang=zh-CN")
+            .await
+            .map_err(|e| format!("没带城市名，IP 定位也失败了（{e}）；试试发送：天气 北京"))?;
+        if v.get("success").and_then(|x| x.as_bool()) == Some(false) {
+            return Err("没带城市名，也定位不到当前城市；试试发送：天气 北京".to_string());
+        }
+        let (Some(lat), Some(lon)) = (
+            v.get("latitude").and_then(|x| x.as_f64()),
+            v.get("longitude").and_then(|x| x.as_f64()),
+        ) else {
+            return Err("IP 定位失败；试试发送：天气 北京".to_string());
+        };
+        let place = v
+            .get("city")
+            .and_then(|x| x.as_str())
+            .map(|s| s.trim().to_string())
+            .filter(|s| !s.is_empty())
+            .unwrap_or_else(|| "当前位置".to_string());
+        let region = [v.get("region"), v.get("country")]
+            .into_iter()
+            .flatten()
+            .filter_map(|x| x.as_str())
+            .map(|s| s.trim())
+            .filter(|s| !s.is_empty() && *s != place.as_str())
+            .collect::<Vec<_>>()
+            .join(" ");
+        return Ok((place, region, lat, lon));
+    }
+    let path = format!(
+        "/geo/v2/city/lookup?location={}&lang=zh&number=10",
+        enc(city)
     );
-    FeatureAction::Text(body)
+    let v = qweather_get(http, settings, &path).await?;
+    parse_qweather_city(&v, city)
+        .ok_or_else(|| format!("和风天气没找到城市「{city}」，换个写法试试，比如：天气 北京"))
+}
+
+fn qweather_emoji(code: &str) -> &'static str {
+    let n: i64 = code.parse().unwrap_or(0);
+    match n {
+        100 | 150 => "☀️",
+        101..=103 | 151..=153 => "🌤️",
+        104 => "☁️",
+        302..=304 => "⛈️",
+        300 | 301 | 350 | 351 => "🌦️",
+        305..=318 | 399 => "🌧️",
+        400..=410 | 456 | 457 | 499 => "❄️",
+        500 | 501 | 509 | 510 | 514 | 515 => "🌫️",
+        502 | 511..=513 => "🌫️",
+        503 | 504 | 507 | 508 => "🏜️",
+        900 => "🔥",
+        901 => "🥶",
+        _ => "🌤️",
+    }
+}
+
+async fn weather_text_qweather(
+    http: &reqwest::Client,
+    q: &WeatherQuery,
+    settings: &Settings,
+) -> Result<String, String> {
+    let (place, region, lat, lon) = qweather_locate(http, settings, &q.city).await?;
+    let idx = q.day_offset.max(0);
+    let cur = qweather_get(
+        http,
+        settings,
+        &format!("/weather/v1/current/{lat:.2}/{lon:.2}?localTime=true&lang=zh"),
+    )
+    .await?;
+    let days_n = idx + 1;
+    let daily_url = format!(
+        "/weather/v1/daily/{lat:.2}/{lon:.2}?days={days_n}&localTime=true&lang=zh"
+    );
+    // 查今天时每日预报拿不到也没关系（用实时数据兜底）；查未来日期时拿不到就要报错
+    let day = if idx > 0 {
+        Some(qweather_get(http, settings, &daily_url).await?)
+    } else {
+        qweather_get(http, settings, &daily_url).await.ok()
+    };
+    let d0 = day.as_ref().and_then(|d| d.pointer(&format!("/days/{idx}")));
+    if idx > 0 && d0.is_none() {
+        return Err(format!(
+            "没查到{}的预报（可能超出和风当前套餐可查天数）",
+            q.label
+        ));
+    }
+
+    let temp = fnum(&cur, "/temperature/value", 0.0);
+    let feels = fnum(&cur, "/feelsLike/value", temp);
+    let hum = fnum(&cur, "/humidity", 0.0) * 100.0;
+    let wind_kmh = fnum(&cur, "/wind/speed/value", 0.0) * 3.6;
+    let scale = cur
+        .pointer("/wind/scale")
+        .and_then(|x| x.as_i64())
+        .unwrap_or(0);
+    let cur_code = json_code(cur.pointer("/condition/code"));
+    let cur_text_raw = cur
+        .pointer("/condition/text")
+        .and_then(|x| x.as_str())
+        .unwrap_or("")
+        .trim()
+        .to_string();
+    let cur_text = if cur_text_raw.is_empty() {
+        "多云".to_string()
+    } else {
+        cur_text_raw
+    };
+
+    let (tmax, tmin, pop, day_code, day_text, date) = match d0 {
+        Some(d0) => {
+            let tmax = fnum(d0, "/temperatureMax/value", temp);
+            let tmin = fnum(d0, "/temperatureMin/value", temp);
+            let p_day = fnum(d0, "/daytime/precipitation/probability", 0.0);
+            let p_night = fnum(d0, "/nighttime/precipitation/probability", 0.0);
+            let pop = (p_day.max(p_night) * 100.0).clamp(0.0, 100.0);
+            let day_code = {
+                let c = json_code(d0.pointer("/daytime/condition/code"));
+                if c.is_empty() { cur_code.clone() } else { c }
+            };
+            let day_text = d0
+                .pointer("/daytime/condition/text")
+                .and_then(|x| x.as_str())
+                .map(|s| s.trim().to_string())
+                .filter(|s| !s.is_empty())
+                .unwrap_or_else(|| cur_text.clone());
+            let date = d0
+                .pointer("/forecastStartTime")
+                .and_then(|x| x.as_str())
+                .and_then(|s| s.get(5..10))
+                .unwrap_or("")
+                .to_string();
+            (tmax, tmin, pop, day_code, day_text, date)
+        }
+        None => (temp, temp, f64::NAN, cur_code.clone(), cur_text.clone(), String::new()),
+    };
+    let emoji = qweather_emoji(&day_code);
+    let head = weather_heading(emoji, &place, &region, q, &date);
+    let rain = if pop.is_nan() { String::new() } else { weather_rain(pop) };
+    if idx == 0 {
+        let wind = if scale > 0 {
+            format!("风速 {wind_kmh:.1} km/h（{scale} 级）")
+        } else {
+            format!("风速 {wind_kmh:.1} km/h")
+        };
+        Ok(format!(
+            "{head}\n当前：{cur_text} {temp:.1}℃（体感 {feels:.1}℃）\n湿度 {hum:.0}% · {wind}\n今日：{tmin:.1}℃ ~ {tmax:.1}℃{rain}\n{}\n数据来源：和风天气",
+            clothing_advice(tmin)
+        ))
+    } else {
+        Ok(format!(
+            "{head}\n预报：{day_text} {tmin:.1}℃ ~ {tmax:.1}℃{rain}\n{}\n数据来源：和风天气",
+            clothing_advice(tmin)
+        ))
+    }
 }
 
 // ----------------------------- 联网小功能 -----------------------------
@@ -1377,20 +2052,93 @@ mod tests {
 
     #[test]
     fn weather_parsing() {
-        assert_eq!(parse_weather("天气"), Some(String::new()));
-        assert_eq!(parse_weather("今天天气怎么样？"), Some(String::new()));
-        assert_eq!(parse_weather("天气 北京"), Some("北京".to_string()));
-        assert_eq!(parse_weather("天气：上海"), Some("上海".to_string()));
-        assert_eq!(parse_weather("查天气 广州"), Some("广州".to_string()));
-        assert_eq!(parse_weather("深圳天气"), Some("深圳".to_string()));
-        assert_eq!(parse_weather("杭州的天气"), Some("杭州".to_string()));
-        assert_eq!(parse_weather("成都天气预报"), Some("成都".to_string()));
-        // 不带「天气」两个字、或者是在闲聊，不触发
-        assert_eq!(parse_weather("北京"), None);
-        assert_eq!(parse_weather("今天天气真不错"), None);
+        // 固定「今天」= 2026-12-26（周六），验证相对日期 / 星期 / 具体日期
+        let today = days_from_civil(2026, 12, 26);
+        let q = |text: &str| parse_weather_at(text, today).expect(text);
+
+        let w = q("天气");
+        assert_eq!((w.city.as_str(), w.day_offset), ("", 0));
+        assert_eq!(w.label, "今日");
+        let w = q("今天天气怎么样？");
+        assert_eq!((w.city.as_str(), w.day_offset), ("", 0));
+        let w = q("天气 北京");
+        assert_eq!((w.city.as_str(), w.day_offset), ("北京", 0));
+        let w = q("天气：上海");
+        assert_eq!(w.city, "上海");
+        let w = q("查天气 广州");
+        assert_eq!(w.city, "广州");
+        let w = q("深圳天气");
+        assert_eq!(w.city, "深圳");
+        let w = q("杭州的天气");
+        assert_eq!(w.city, "杭州");
+        let w = q("成都天气预报");
+        assert_eq!(w.city, "成都");
         // 县级市：「晋江天气」要能解析出城市「晋江」
-        assert_eq!(parse_weather("晋江天气"), Some("晋江".to_string()));
-        assert_eq!(parse_weather("天气 晋江市"), Some("晋江".to_string()));
+        assert_eq!(q("晋江天气").city, "晋江");
+        assert_eq!(q("天气 晋江市").city, "晋江");
+        // 不带「天气」两个字、或者是在闲聊，不触发
+        assert!(parse_weather_at("北京", today).is_none());
+        assert!(parse_weather_at("今天天气真不错", today).is_none());
+        assert!(parse_weather_at("明天会下雨吗", today).is_none());
+
+        // 明天 / 后天 / 大后天（默认只查今天，写了才查别的日期）
+        let w = q("明天泉州天气");
+        assert_eq!((w.city.as_str(), w.day_offset, w.label.as_str()), ("泉州", 1, "明日"));
+        let w = q("泉州明天天气");
+        assert_eq!((w.city.as_str(), w.day_offset), ("泉州", 1));
+        let w = q("后天晋江天气");
+        assert_eq!((w.city.as_str(), w.day_offset, w.label.as_str()), ("晋江", 2, "后天"));
+        let w = q("大后天石狮天气");
+        assert_eq!((w.city.as_str(), w.day_offset, w.label.as_str()), ("石狮", 3, "大后天"));
+        let w = q("明天天气");
+        assert_eq!((w.city.as_str(), w.day_offset), ("", 1));
+        let w = q("明天天气怎么样");
+        assert_eq!((w.city.as_str(), w.day_offset), ("", 1));
+
+        // 具体日期：12月28日 / 12-28 / 12/28 / 2026年12月27日 / 带年份的横杠写法
+        let w = q("12月28日泉州天气");
+        assert_eq!((w.city.as_str(), w.day_offset, w.label.as_str()), ("泉州", 2, "12-28"));
+        let w = q("泉州12月28号天气");
+        assert_eq!((w.city.as_str(), w.day_offset, w.label.as_str()), ("泉州", 2, "12-28"));
+        let w = q("12-28 厦门天气");
+        assert_eq!((w.city.as_str(), w.day_offset), ("厦门", 2));
+        let w = q("12/28 厦门天气");
+        assert_eq!((w.city.as_str(), w.day_offset), ("厦门", 2));
+        let w = q("2026年12月27日福州天气");
+        assert_eq!((w.city.as_str(), w.day_offset, w.label.as_str()), ("福州", 1, "2026-12-27"));
+        let w = q("2026-12-29 福州天气");
+        assert_eq!((w.city.as_str(), w.day_offset), ("福州", 3));
+        // 12 月底没写年份的「1月2日」按明年算
+        let w = q("1月2日泉州天气");
+        assert_eq!((w.city.as_str(), w.day_offset, w.label.as_str()), ("泉州", 7, "01-02"));
+
+        // 星期几：2026-12-26 是周六
+        let w = q("周六泉州天气");
+        assert_eq!((w.city.as_str(), w.day_offset), ("泉州", 0));
+        let w = q("星期日泉州天气");
+        assert_eq!((w.city.as_str(), w.day_offset), ("泉州", 1));
+        let w = q("礼拜一晋江天气");
+        assert_eq!((w.city.as_str(), w.day_offset), ("晋江", 2));
+
+        // 日期不合法 / 太远：给出友好提示
+        let w = q("2月30日泉州天气");
+        assert!(w.error.is_some(), "2月30日应该报错");
+        let w = q("12月20日泉州天气");
+        assert!(w.error.is_some(), "已过去的日期应该报错");
+        let w = q("12月28日泉州天气");
+        assert!(w.error.is_none());
+        let w = parse_weather_at("2027年3月1日泉州天气", today).unwrap();
+        assert!(w.error.is_some(), "超过 15 天应该报错");
+    }
+
+    #[test]
+    fn beijing_today_matches_calendar() {
+        // 自检日期换算：1970-01-01=0；2026-12-26 应为周六
+        assert_eq!(days_from_civil(1970, 1, 1), 0);
+        let d = days_from_civil(2026, 12, 26);
+        assert_eq!((d + 3).rem_euclid(7), 5);
+        let (y, m, dd) = civil_from_days(d);
+        assert_eq!((y, m, dd), (2026, 12, 26));
     }
 
     #[test]
@@ -1452,6 +2200,40 @@ mod tests {
     }
 
     #[test]
+    fn qweather_city_lookup_parsing() {
+        let geo = json!({
+            "code": "200",
+            "location": [
+                {"name": "晋江", "id": "101230509", "lat": "24.78000", "lon": "118.55000", "adm2": "泉州", "adm1": "福建省", "country": "中国"},
+                {"name": "晋州", "id": "101090107", "lat": "38.03000", "lon": "115.04000", "adm2": "石家庄", "adm1": "河北省", "country": "中国"}
+            ]
+        });
+        let got = parse_qweather_city(&geo, "晋江").expect("should pick 晋江");
+        assert_eq!(got.0, "晋江");
+        assert_eq!(got.1, "福建省 泉州");
+        assert!((got.2 - 24.78).abs() < 1e-6);
+        assert!((got.3 - 118.55).abs() < 1e-6);
+        // 中文查不到同名城市时不能瞎选别的城市
+        assert!(parse_qweather_city(&geo, "石狮").is_none());
+        // 英文查询直接取第一条
+        let en = json!({"location": [{"name": "Tokyo", "lat": "35.68", "lon": "139.76", "adm1": "Tokyo", "country": "Japan"}]});
+        let got = parse_qweather_city(&en, "Tokyo").unwrap();
+        assert_eq!(got.0, "Tokyo");
+        assert_eq!(got.1, "");
+    }
+
+    #[test]
+    fn qweather_emoji_and_error_text() {
+        assert_eq!(qweather_emoji("100"), "☀️");
+        assert_eq!(qweather_emoji("305"), "🌧️");
+        assert_eq!(qweather_emoji("400"), "❄️");
+        assert_eq!(qweather_emoji("302"), "⛈️");
+        assert!(qweather_err_text(401, r#"{"error":{"title":"Unauthorized"}}"#).contains("Unauthorized"));
+        assert!(qweather_err_text(403, "").contains("HTTP 403"));
+        assert!(qweather_err_text(429, "").contains("429"));
+    }
+
+    #[test]
     fn feature_switches_control_matching() {
         let mut store = FeatureStore::default();
         // 默认全部关闭：普通玩法不触发，但「功能」菜单始终可用
@@ -1473,7 +2255,7 @@ mod tests {
         store.set("dog", true);
         assert!(matches!(
             match_feature(&store, "天气 北京").map(|h| h.request),
-            Some(FeatureRequest::Weather(c)) if c == "北京"
+            Some(FeatureRequest::Weather(w)) if w.city == "北京" && w.day_offset == 0
         ));
         assert!(matches!(
             match_feature(&store, "签到").map(|h| h.request),

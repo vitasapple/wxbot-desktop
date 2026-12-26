@@ -1394,13 +1394,22 @@ async function loadSettings() {
   app.settings = res.data;
   $('set-cooldown').value = (res.data.cooldownMs / 1000).toFixed(1).replace(/\.0$/, '');
   $('set-group-only').checked = !!res.data.groupOnly;
+  $('set-weather-source').value = res.data.weatherSource || 'auto';
+  $('set-qweather-host').value = res.data.qweatherHost || '';
+  $('set-qweather-key').value = res.data.qweatherKey || '';
 }
 
 $('btn-save-settings').addEventListener('click', async () => {
   const secs = parseFloat($('set-cooldown').value);
   const cooldownMs = Number.isFinite(secs) && secs >= 0 ? Math.round(secs * 1000) : 1200;
   const res = await call('save_settings', {
-    settings: { cooldownMs, groupOnly: $('set-group-only').checked },
+    settings: {
+      cooldownMs,
+      groupOnly: $('set-group-only').checked,
+      weatherSource: $('set-weather-source').value,
+      qweatherHost: $('set-qweather-host').value.trim(),
+      qweatherKey: $('set-qweather-key').value.trim(),
+    },
   });
   if (!res.ok) {
     $('settings-hint').textContent = '保存失败：' + res.error;
@@ -1409,11 +1418,29 @@ $('btn-save-settings').addEventListener('click', async () => {
   }
   app.settings = res.data;
   $('set-cooldown').value = (res.data.cooldownMs / 1000).toFixed(1).replace(/\.0$/, '');
+  $('set-qweather-host').value = res.data.qweatherHost || '';
+  $('set-qweather-key').value = res.data.qweatherKey || '';
+  $('set-weather-source').value = res.data.weatherSource || 'auto';
   $('settings-hint').className = 'hint ok';
   $('settings-hint').textContent = '✓ 已保存';
   setTimeout(() => {
     if ($('settings-hint').textContent === '✓ 已保存') $('settings-hint').textContent = '';
   }, 2000);
+});
+
+$('btn-test-weather').addEventListener('click', async () => {
+  const hint = $('weather-test-hint');
+  hint.className = 'hint';
+  hint.textContent = '查询中…';
+  const city = $('weather-test-city').value.trim();
+  const res = await call('test_weather', { city });
+  if (!res.ok) {
+    hint.textContent = '测试失败：' + res.error;
+    return;
+  }
+  const ok = /数据来源：/.test(res.data);
+  hint.className = ok ? 'hint ok' : 'hint';
+  hint.textContent = res.data;
 });
 
 async function loadAppInfo() {

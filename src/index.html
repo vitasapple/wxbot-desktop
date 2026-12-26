@@ -336,7 +336,7 @@
         <div class="card">
           <div class="card-head">
             <h2>使用教程</h2>
-            <span class="pill green"><i></i>v0.8.1</span>
+            <span class="pill green"><i></i>v0.9.0</span>
           </div>
           <p class="desc">五步就能让微信群按关键词自动回复，并只在你想管的群里生效，照着点一遍即可。</p>
           <div class="tut-steps">
@@ -384,7 +384,7 @@
             <div class="tut-nav-row"><b>🎮 内置玩法</b><span>内置的常用功能和暖群玩法（天气、一言、猫猫图、狗狗图、签到排行、今日运势、夸夸、答案之书、帮我选、冷笑话），每个都有独立开关，打开即用</span></div>
             <div class="tut-nav-row"><b>⏰ 定时发送</b><span>给任意一条保存好的消息（任务、固定回复、接口回复、素材）设置日期 + 时间，到点自动发到指定群；在这里查看待发送 / 已发送记录和删除</span></div>
             <div class="tut-nav-row"><b>📖 教程</b><span>就是这一页，忘了怎么配可以回来翻</span></div>
-            <div class="tut-nav-row"><b>⚙️ 设置</b><span>回复冷却时间、是否只回复群聊、数据目录</span></div>
+            <div class="tut-nav-row"><b>⚙️ 设置</b><span>回复冷却时间、是否只回复群聊、天气数据源（和风天气 / Open-Meteo）、数据目录</span></div>
           </div>
         </div>
 
@@ -455,7 +455,7 @@
             <table class="task-table tut-table">
               <thead><tr><th>玩法</th><th>怎么用</th></tr></thead>
               <tbody>
-                <tr><td><span class="type-chip link">🌤️ 天气查询</span></td><td>发送 <code>天气 北京</code> / <code>晋江天气</code> / <code>北京天气</code> / <code>天气</code>（不带城市按机器人电脑的 IP 定位）。数据来自 Open-Meteo（天气）+ OpenStreetMap（城市定位，国内县级市如晋江、石狮也能查），回复当前温度、体感、湿度、风速、今日高低温、降水概率和穿衣建议</td></tr>
+                <tr><td><span class="type-chip link">🌤️ 天气查询</span></td><td>默认查<b>今天</b>：<code>天气</code>（按机器人电脑 IP 定位）/ <code>天气 北京</code> / <code>晋江天气</code> / <code>北京天气</code>。也可以查未来：<code>明天泉州天气</code>、<code>后天晋江天气</code>、<code>大后天石狮天气</code>、<code>周六泉州天气</code>、<code>12月28日泉州天气</code>、<code>12-28 厦门天气</code>、<code>2026年12月27日福州天气</code>（最多未来 15 天，日期已过或不合法会直接提示）。默认用 Open-Meteo + OpenStreetMap 城市库；在「设置 → 天气数据源」填好和风天气 API Host / Key 后自动改用和风天气（国内更准）。回复温度、体感、湿度、风速、高低温、降水概率和穿衣建议；查未来日期时回复当天预报（天气、高低温、降水概率、穿衣建议）</td></tr>
                 <tr><td><span class="type-chip">💬 一言 / 金句</span></td><td>发送 <code>一言</code> / <code>金句</code> / <code>语录</code>，随机一句名言或动漫台词（hitokoto.cn 免费接口）</td></tr>
                 <tr><td><span class="type-chip image">🐱 随机猫猫图</span></td><td>发送 <code>猫猫</code> / <code>来只猫</code> / <code>吸猫</code>，机器人直接发一张猫猫图片（thecatapi.com 免费接口）</td></tr>
                 <tr><td><span class="type-chip image">🐶 随机狗狗图</span></td><td>发送 <code>狗狗</code> / <code>来只狗</code> / <code>撸狗</code>，机器人直接发一张狗狗图片（dog.ceo 免费接口）</td></tr>
@@ -497,7 +497,7 @@
             <div class="faq-item"><div class="faq-q">Q：点右上角 × 关闭窗口后，机器人还在回复吗？怎么真正退出？</div><div class="faq-a">v0.8.0 起点窗口右上角的 ✕ <b>不会退出程序</b>，而是把窗口隐藏到电脑右下角的<b>系统托盘</b>里，机器人、定时发送任务都会继续在后台运行。想重新打开界面：<b>左键单击</b>托盘里的 wxbot 图标，或右键 →「显示主界面」。想真正退出：<b>右键</b>托盘里的 wxbot 图标 →「退出 wxbot」。</div></div>
             <div class="faq-item"><div class="faq-q">Q：机器人在群里不说话了？</div><div class="faq-a">除了原有的检查项，v0.7.0 起还要看两处：①「群聊」页里这个群有没有<b>打开开关</b>（新群默认是关闭的，点「刷新群列表」后打开）；②如果用到了天气、签到等，确认「内置玩法」页对应开关已打开。</div></div>
             <div class="faq-item"><div class="faq-q">Q：只想让机器人在 A 群回复，B 群不要说话？</div><div class="faq-a">打开「群聊」页 → 刷新群列表 → 只把 A 群的开关打开、B 群保持关闭。如果想更细：在「固定回复 / 接口回复」的规则里勾选「适用群聊」只选 A 群，这条规则就只在 A 群生效。</div></div>
-            <div class="faq-item"><div class="faq-q">Q：内置玩法的接口收费吗？需要申请 Key 吗？</div><div class="faq-a">不需要。天气用 Open-Meteo + OpenStreetMap Photon（免 Key，查不到的城市会自动换备用城市库）、一言用 hitokoto.cn、猫猫图用 thecatapi.com、狗狗图用 dog.ceo，都是公开免费接口；签到、运势、夸夸、答案之书、帮我选、冷笑话的数据直接内置在软件里，不联网也能用。</div></div>
+            <div class="faq-item"><div class="faq-q">Q：内置玩法的接口收费吗？需要申请 Key 吗？</div><div class="faq-a">不需要。天气默认用 Open-Meteo + OpenStreetMap Photon（免 Key，查不到的城市会自动换备用城市库；想要国内更准可以在「设置 → 天气数据源」填和风天气的 API Host + API Key，免费额度足够日常使用）、一言用 hitokoto.cn、猫猫图用 thecatapi.com、狗狗图用 dog.ceo，都是公开免费接口；签到、运势、夸夸、答案之书、帮我选、冷笑话的数据直接内置在软件里，不联网也能用。</div></div>
             <div class="faq-item"><div class="faq-q">Q：找不到「语音」「视频」回复了？</div><div class="faq-a">v0.4.0 起已移除语音和视频回复（它们依赖体积很大的 FFmpeg，不是高频功能）。现在支持文本、图片（多条）、链接卡片、微信名片，以及接口返回以上类型。</div></div>
           </div>
         </div>
@@ -539,6 +539,46 @@
             <button class="btn teal" id="btn-save-settings">保存设置</button>
             <span class="hint ok" id="settings-hint"></span>
           </div>
+        </div>
+
+        <div class="card">
+          <div class="card-head"><h2>天气数据源</h2></div>
+          <div class="setting-row">
+            <div>
+              <div class="setting-name">天气接口</div>
+              <div class="setting-desc">「自动」= 填了和风 API Host + Key 就用和风天气，否则用 Open-Meteo（免费免 Key）。和风天气国内更准，支持县级市（晋江、石狮等）和未来 15 天预报</div>
+            </div>
+            <select id="set-weather-source" class="source-select">
+              <option value="auto">自动（有和风就用和风）</option>
+              <option value="qweather">和风天气 QWeather</option>
+              <option value="open-meteo">Open-Meteo（免费备用）</option>
+            </select>
+          </div>
+          <div class="setting-row">
+            <div>
+              <div class="setting-name">和风 API Host</div>
+              <div class="setting-desc">和风控制台 → 设置 → API Host（形如 <code>abc123xyz.re.qweatherapi.com</code>，不是 devapi.qweather.com）</div>
+            </div>
+            <input id="set-qweather-host" class="w-host" type="text" placeholder="abc123.re.qweatherapi.com" autocomplete="off" spellcheck="false" />
+          </div>
+          <div class="setting-row">
+            <div>
+              <div class="setting-name">和风 API Key</div>
+              <div class="setting-desc">和风控制台 → 项目管理 → 凭据里的 API KEY（只存在本机 settings.json，不会上传）</div>
+            </div>
+            <input id="set-qweather-key" class="w-host" type="password" placeholder="未填写则用 Open-Meteo" autocomplete="off" spellcheck="false" />
+          </div>
+          <div class="setting-row">
+            <div>
+              <div class="setting-name">测试天气查询</div>
+              <div class="setting-desc">先点上面「保存设置」，再填城市点测试；留空城市 = 按机器人电脑 IP 定位。也可以发给机器人：「晋江天气」「明天泉州天气」「12月28日泉州天气」</div>
+            </div>
+            <div class="row">
+              <input id="weather-test-city" class="w-test" type="text" placeholder="晋江（留空=IP 定位）" autocomplete="off" spellcheck="false" />
+              <button class="btn yellow small" id="btn-test-weather">测试</button>
+            </div>
+          </div>
+          <p class="hint" id="weather-test-hint"></p>
         </div>
 
         <div class="card">
