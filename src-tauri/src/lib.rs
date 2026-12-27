@@ -1,6 +1,7 @@
 //! wxbot 桌面客户端后端（Tauri v2）。
 //! 负责：拉起/探测本地 agent-wechat daemon、扫码登录流程、规则持久化、机器人开关与日志。
 
+mod ai;
 mod bot;
 mod builtin;
 mod daemon;
@@ -50,6 +51,7 @@ pub struct BotControl {
     pub handled: u64,
     pub account_id: String,
     pub last_error: String,
+    pub own_names: Vec<String>,
 }
 
 #[derive(Serialize, Clone, Default)]
@@ -93,6 +95,8 @@ pub struct AppState {
     pub bot: Mutex<BotControl>,
     pub logs: Mutex<VecDeque<LogItem>>,
     pub last_reply: Mutex<HashMap<String, Instant>>,
+    pub rule_cooldowns: Mutex<HashMap<String, Instant>>,
+    pub ai_history: Mutex<ai::AiHistoryStore>,
     pub boot_guard: tokio::sync::Mutex<()>,
 }
 
@@ -144,6 +148,8 @@ impl AppState {
             bot: Mutex::new(BotControl::default()),
             logs: Mutex::new(VecDeque::new()),
             last_reply: Mutex::new(HashMap::new()),
+            rule_cooldowns: Mutex::new(HashMap::new()),
+            ai_history: Mutex::new(HashMap::new()),
             boot_guard: tokio::sync::Mutex::new(()),
         }
     }
@@ -782,8 +788,10 @@ fn create_schedule(
     kind: String,
     rule: String,
     alias: String,
+    text: String,
     title: String,
     at: u64,
+    repeat: String,
     groups: Vec<String>,
 ) -> Result<Vec<Schedule>, String> {
     let state = app.state::<AppState>();
@@ -798,7 +806,7 @@ fn create_schedule(
             return Err(format!("没有找到素材「{alias}」，请先私聊机器人保存素材"));
         }
     }
-    let sched = schedules::build_schedule(&kind, &rule, &alias, &title, at, &groups)?;
+    let sched = schedules::build_schedule(&kind, &rule, &alias, &text, &title, at, &repeat, &groups)?;
     let mut store = state.schedules.lock().unwrap();
     let mut next = store.clone();
     next.add(sched.clone());
@@ -807,6 +815,22 @@ fn create_schedule(
     let list = store.sorted();
     drop(store);
     state.push_log(format!("已添加定时任务「{}」", sched.title));
+    Ok(list)
+}
+
+#[tauri::command]
+fn toggle_schedule_pause(app: AppHandle, id: String, paused: bool) -> Result<Vec<Schedule>, String> {
+    let state = app.state::<AppState>();
+    let mut store = state.schedules.lock().unwrap();
+    let mut next = store.clone();
+    if !next.toggle_pause(&id, paused) {
+        return Err("没有找到该待发送任务".to_string());
+    }
+    schedules::save_schedules(&state.schedules_path, &next)?;
+    *store = next;
+    let list = store.sorted();
+    drop(store);
+    state.push_log(format!("定时任务已{}", if paused { "暂停" } else { "恢复" }));
     Ok(list)
 }
 
@@ -824,6 +848,24 @@ fn delete_schedule(app: AppHandle, id: String) -> Result<Vec<Schedule>, String> 
     drop(store);
     if removed {
         state.push_log("已删除一条定时任务");
+    }
+    Ok(list)
+}
+
+#[tauri::command]
+fn clear_done_schedules(app: AppHandle) -> Result<Vec<Schedule>, String> {
+    let state = app.state::<AppState>();
+    let mut store = state.schedules.lock().unwrap();
+    let mut next = store.clone();
+    let removed = next.clear_done();
+    if removed > 0 {
+        schedules::save_schedules(&state.schedules_path, &next)?;
+        *store = next;
+    }
+    let list = store.sorted();
+    drop(store);
+    if removed > 0 {
+        state.push_log(format!("已清理 {removed} 条已处理的定时任务"));
     }
     Ok(list)
 }
@@ -887,9 +929,6 @@ async fn start_bot(app: AppHandle) -> Result<BotStatus, String> {
         }
     }
     ensure_daemon(&app).await?;
-    if state.rules.lock().unwrap().is_empty() {
-        return Err("还没有回复规则，请先添加一条（例如 关键词「天气」→ 回复「123」）".to_string());
-    }
     let daemon = state.daemon.clone();
     let accounts = daemon.list_accounts().await?;
     let account = accounts
@@ -918,6 +957,20 @@ async fn start_bot(app: AppHandle) -> Result<BotStatus, String> {
         guard.handled = 0;
         guard.account_id = account.id.clone();
         guard.last_error.clear();
+        let mut own_names = Vec::new();
+        if let Some(u) = account.own_username.as_deref() {
+            let u = u.trim();
+            if !u.is_empty() {
+                own_names.push(u.to_string());
+            }
+        }
+        if let Some(a) = account.alias.as_deref() {
+            let a = a.trim();
+            if !a.is_empty() && !own_names.iter().any(|x| x == a) {
+                own_names.push(a.to_string());
+            }
+        }
+        guard.own_names = own_names;
     }
     state.push_log(format!("机器人已启动，正在监听账号 {} 的群消息…", account.id));
     let app2 = app.clone();
@@ -968,6 +1021,250 @@ async fn test_weather(app: AppHandle, city: String) -> Result<String, String> {
     let http = state.daemon.http.clone();
     let q = features::weather_query_for(&city);
     Ok(features::weather_text(&http, &q, &settings).await)
+}
+
+#[tauri::command]
+async fn test_api_rule(
+    app: AppHandle,
+    api: crate::rules::ApiConfig,
+    sample: String,
+    keyword: String,
+) -> Result<String, String> {
+    let state = app.state::<AppState>();
+    let http = state.daemon.http.clone();
+    let kw = if keyword.trim().is_empty() {
+        "测试".to_string()
+    } else {
+        keyword.trim().to_string()
+    };
+    let text = if sample.trim().is_empty() {
+        kw.clone()
+    } else {
+        sample.trim().to_string()
+    };
+    let ctx = crate::rules::RenderCtx {
+        keyword: &kw,
+        text: &text,
+        sender: "test_user",
+        sender_name: "测试用户",
+        group: "test@chatroom",
+    };
+    let out = bot::call_api(&http, &api, &ctx).await?;
+    Ok(match out {
+        bot::Outgoing::Text(t) => t,
+        other => bot::brief_of(&other),
+    })
+}
+
+#[tauri::command]
+async fn test_ai(app: AppHandle, settings: Settings, prompt: String) -> Result<String, String> {
+    let state = app.state::<AppState>();
+    let http = state.daemon.http.clone();
+    let q = if prompt.trim().is_empty() {
+        "你好，请用一句话介绍一下自己。"
+    } else {
+        prompt.trim()
+    };
+    let mut hist = Vec::new();
+    ai::chat(&http, &settings.normalized(), &mut hist, "测试用户", q).await
+}
+
+#[tauri::command]
+fn clear_ai_history(app: AppHandle) -> usize {
+    let state = app.state::<AppState>();
+    let mut map = state.ai_history.lock().unwrap();
+    let n = map.len();
+    map.clear();
+    if n > 0 {
+        state.push_log(format!("已清空 {n} 个会话的 AI 对话记忆"));
+    }
+    n
+}
+
+#[tauri::command]
+fn export_rules_json(state: State<AppState>) -> Result<String, String> {
+    let rules: Vec<Rule> = state
+        .rules
+        .lock()
+        .unwrap()
+        .iter()
+        .filter(|r| !r.builtin)
+        .cloned()
+        .collect();
+    let payload = json!({
+        "app": "wxbot",
+        "version": env!("CARGO_PKG_VERSION"),
+        "rules": rules,
+    });
+    serde_json::to_string_pretty(&payload).map_err(|e| format!("序列化失败：{e}"))
+}
+
+#[tauri::command]
+fn import_rules_json(app: AppHandle, raw: String, mode: String) -> Result<Vec<Rule>, String> {
+    let trimmed = raw.trim();
+    if trimmed.is_empty() {
+        return Err("导入内容为空".to_string());
+    }
+    let val: Value = serde_json::from_str(trimmed).map_err(|e| format!("JSON 格式有误：{e}"))?;
+    let list_val = if val.is_array() {
+        val
+    } else if let Some(arr) = val.get("rules") {
+        arr.clone()
+    } else {
+        return Err("JSON 里找不到 rules 数组".to_string());
+    };
+    let incoming: Vec<Rule> =
+        serde_json::from_value(list_val).map_err(|e| format!("规则字段解析失败：{e}"))?;
+    let incoming: Vec<Rule> = incoming
+        .into_iter()
+        .filter(|r| !r.builtin && !r.id.starts_with(builtin::BUILTIN_PREFIX))
+        .collect();
+
+    let state = app.state::<AppState>();
+    let current = state.rules.lock().unwrap().clone();
+    let mut next: Vec<Rule> = if mode == "replace" {
+        current.into_iter().filter(|r| r.builtin).collect()
+    } else {
+        current
+    };
+    for mut r in incoming {
+        if mode != "replace" {
+            if !r.id.is_empty() && next.iter().any(|x| x.id == r.id) {
+                r.id.clear();
+            }
+        }
+        next.push(r);
+    }
+
+    let mut cleaned: Vec<Rule> = Vec::with_capacity(next.len());
+    for (i, r) in next.into_iter().enumerate() {
+        cleaned.push(r.normalized(i)?);
+    }
+    write_rules_file(&state.rules_path, &cleaned)?;
+    *state.rules.lock().unwrap() = cleaned.clone();
+    state.push_log(format!(
+        "已{}规则（共 {} 条）",
+        if mode == "replace" { "覆盖导入" } else { "合并导入" },
+        cleaned.iter().filter(|r| !r.builtin).count()
+    ));
+    Ok(cleaned)
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SimulateResult {
+    pub matched_by: String,
+    pub title: String,
+    pub reply_preview: String,
+    pub note: String,
+}
+
+#[tauri::command]
+fn simulate_match(app: AppHandle, thread: String, text: String) -> SimulateResult {
+    let state = app.state::<AppState>();
+    let settings = state.settings.lock().unwrap().clone();
+    let rules = state.rules.lock().unwrap().clone();
+    let features_store = state.features.lock().unwrap().clone();
+    let groups_store = state.groups.lock().unwrap().clone();
+    let own_names = state.bot.lock().unwrap().own_names.clone();
+
+    let t = text.trim();
+    let clean_text = crate::rules::strip_leading_mentions(t);
+    if clean_text.is_empty() {
+        return SimulateResult {
+            matched_by: "none".to_string(),
+            title: "未触发".to_string(),
+            reply_preview: String::new(),
+            note: "消息内容为空".to_string(),
+        };
+    }
+
+    let is_group = thread.ends_with("@chatroom");
+    let group_note = if is_group && !thread.is_empty() && !groups_store.is_enabled(&thread) {
+        "（提示：当前所选群聊尚未开启机器人开关）"
+    } else {
+        ""
+    };
+
+    if let Some(hit) = features::match_feature(&features_store, &clean_text) {
+        return SimulateResult {
+            matched_by: "feature".to_string(),
+            title: format!("内置玩法 · {}", hit.title),
+            reply_preview: "将执行对应内置玩法并回复".to_string(),
+            note: format!("优先级最高{group_note}"),
+        };
+    }
+
+    for (idx, rule) in rules.iter().enumerate() {
+        if !thread.is_empty() && !rule.in_scope(&thread) {
+            continue;
+        }
+        if let Some(kw) = rule.matches(&clean_text) {
+            let ctx = crate::rules::RenderCtx {
+                keyword: &kw,
+                text: &clean_text,
+                sender: "wxid_demo",
+                sender_name: "演示群友",
+                group: if thread.is_empty() { "demo@chatroom" } else { &thread },
+            };
+            let preview = if rule.action == "api" {
+                format!("调用接口：{} {}", rule.api.method, crate::rules::render_template(&rule.api.url, &ctx))
+            } else {
+                bot::plan_static(rule, &ctx)
+                    .map(|o| bot::brief_of(&o))
+                    .unwrap_or_else(|| "（回复内容为空）".to_string())
+            };
+            let mut extras = Vec::new();
+            if rule.cooldown_secs > 0 {
+                extras.push(format!("冷却 {}s", rule.cooldown_secs));
+            }
+            if rule.reply_chance < 100 {
+                extras.push(format!("概率 {}%", rule.reply_chance));
+            }
+            let extra_str = if extras.is_empty() {
+                String::new()
+            } else {
+                format!(" · {}", extras.join(" / "))
+            };
+            return SimulateResult {
+                matched_by: if rule.builtin { "builtin".to_string() } else { "rule".to_string() },
+                title: format!(
+                    "{} #{} · 命中「{kw}」",
+                    if rule.builtin { "内置任务" } else if rule.action == "api" { "接口回复" } else { "固定回复" },
+                    idx + 1
+                ),
+                reply_preview: preview,
+                note: format!("匹配方式：{}{} {group_note}", rule.match_mode, extra_str),
+            };
+        }
+    }
+
+    let mentioned = own_names.iter().any(|own| !own.is_empty() && t.starts_with(&format!("@{own}")));
+    if settings.ai_enabled {
+        if ai::is_reset_command(&clean_text) {
+            return SimulateResult {
+                matched_by: "ai".to_string(),
+                title: "AI 对话 · 清空记忆".to_string(),
+                reply_preview: "将清空当前会话的 AI 对话上下文".to_string(),
+                note: group_note.to_string(),
+            };
+        }
+        if let Some(prompt) = ai::match_trigger(&settings, &thread, &clean_text, mentioned) {
+            return SimulateResult {
+                matched_by: "ai".to_string(),
+                title: format!("AI 对话（{}）", settings.ai_model),
+                reply_preview: format!("将提问：{prompt}"),
+                note: group_note.to_string(),
+            };
+        }
+    }
+
+    SimulateResult {
+        matched_by: "none".to_string(),
+        title: "未命中任何规则".to_string(),
+        reply_preview: String::new(),
+        note: format!("这条消息不会被自动回复{group_note}"),
+    }
 }
 
 #[tauri::command]
@@ -1086,10 +1383,18 @@ pub fn run() {
             set_all_features,
             get_schedules,
             create_schedule,
+            toggle_schedule_pause,
             delete_schedule,
+            clear_done_schedules,
             get_settings,
             save_settings,
             test_weather,
+            test_api_rule,
+            test_ai,
+            clear_ai_history,
+            export_rules_json,
+            import_rules_json,
+            simulate_match,
             get_app_info,
             start_bot,
             stop_bot,

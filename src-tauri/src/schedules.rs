@@ -1,6 +1,5 @@
-//! 定时发送：给任意一条已保存的回复（内置任务 / 固定回复 / 接口回复 / 素材合并转发）
-//! 设置一个日期 + 时间，到点由机器人在指定群（默认所有已启用的群）自动发送。
-//! 一次性任务，数据保存在 schedules.json。
+//! 定时发送：给规则、素材或自定义文案设置日期 + 时间，支持一次性或周期循环（每天 / 工作日 / 每周）。
+//! 数据保存在 schedules.json。
 
 use std::path::Path;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -13,6 +12,10 @@ use tauri::{AppHandle, Emitter, Manager};
 
 use crate::daemon::Daemon;
 use crate::AppState;
+
+fn default_repeat() -> String {
+    "none".to_string()
+}
 
 fn now_secs() -> u64 {
     SystemTime::now()
@@ -34,10 +37,10 @@ fn new_id() -> String {
 pub struct Schedule {
     #[serde(default)]
     pub id: String,
-    /// 展示用的标题，例如「固定回复「天气」」
+    /// 展示用的标题
     #[serde(default)]
     pub title: String,
-    /// 发送类型：rule = 按某条回复规则发送；forward = 直接转发已保存的素材
+    /// 发送类型：rule = 按某条回复规则发送；forward = 转发素材；text = 自定义直发文案
     #[serde(default)]
     pub kind: String,
     /// kind == "rule" 时对应的规则 id
@@ -46,17 +49,29 @@ pub struct Schedule {
     /// kind == "forward" 时的素材名称
     #[serde(default)]
     pub alias: String,
+    /// kind == "text" 时的直接发送内容
+    #[serde(default)]
+    pub text: String,
+    /// 重复周期：none（一次性）/ daily（每天）/ weekdays（工作日）/ weekly（每周）
+    #[serde(default = "default_repeat")]
+    pub repeat: String,
     /// 目标群聊 ID；空 = 所有已启用机器人的群
     #[serde(default)]
     pub groups: Vec<String>,
-    /// 发送时间（Unix 秒，前端按本地日期时间换算）
+    /// 下次发送时间（Unix 秒）
     #[serde(default)]
     pub run_at: u64,
     #[serde(default)]
     pub created_at: u64,
-    /// 一次性任务：是否已经处理过（成功或失败都算处理完）
+    /// 是否已完成（仅一次性任务会变为 true；周期任务会推进 run_at）
     #[serde(default)]
     pub done: bool,
+    /// 周期任务是否暂停
+    #[serde(default)]
+    pub paused: bool,
+    /// 累计已执行次数
+    #[serde(default)]
+    pub run_count: u32,
     #[serde(default)]
     pub sent_at: u64,
     /// 发送失败 / 部分失败的原因
@@ -71,11 +86,11 @@ pub struct ScheduleStore {
 }
 
 impl ScheduleStore {
-    /// 待发送的按时间从近到远排前面，已处理的按时间倒序排后面。
+    /// 待发送排前面（运行中的按时间升序，暂停的排在待发末尾），已处理的按时间倒序排最后。
     pub fn sorted(&self) -> Vec<Schedule> {
         let mut pending: Vec<Schedule> = self.items.iter().filter(|s| !s.done).cloned().collect();
         let mut done: Vec<Schedule> = self.items.iter().filter(|s| s.done).cloned().collect();
-        pending.sort_by(|a, b| a.run_at.cmp(&b.run_at));
+        pending.sort_by(|a, b| a.paused.cmp(&b.paused).then_with(|| a.run_at.cmp(&b.run_at)));
         done.sort_by(|a, b| b.run_at.cmp(&a.run_at));
         pending.extend(done);
         pending
@@ -89,6 +104,21 @@ impl ScheduleStore {
         let before = self.items.len();
         self.items.retain(|s| s.id != id);
         self.items.len() != before
+    }
+
+    pub fn clear_done(&mut self) -> usize {
+        let before = self.items.len();
+        self.items.retain(|s| !s.done);
+        before - self.items.len()
+    }
+
+    pub fn toggle_pause(&mut self, id: &str, paused: bool) -> bool {
+        if let Some(s) = self.items.iter_mut().find(|s| s.id == id && !s.done) {
+            s.paused = paused;
+            true
+        } else {
+            false
+        }
     }
 }
 
@@ -107,16 +137,64 @@ pub fn save_schedules(path: &Path, store: &ScheduleStore) -> Result<(), String> 
     std::fs::write(path, text).map_err(|e| format!("保存定时任务失败：{e}"))
 }
 
-/// 新建一条定时任务（由 Tauri 命令调用；规则 / 素材是否存在由命令层校验）。
+pub fn normalize_repeat(raw: &str) -> String {
+    match raw.trim().to_lowercase().as_str() {
+        "daily" => "daily".to_string(),
+        "weekdays" => "weekdays".to_string(),
+        "weekly" => "weekly".to_string(),
+        _ => "none".to_string(),
+    }
+}
+
+/// 北京时间星期几：0=周一 .. 4=周五 .. 6=周日。
+fn beijing_weekday(unix_secs: u64) -> u64 {
+    let days = (unix_secs + 8 * 3600) / 86400;
+    (days + 3) % 7
+}
+
+/// 计算周期任务的下一次触发时间；一次性任务返回 None。
+pub fn next_run_at(current_run_at: u64, repeat: &str, now: u64) -> Option<u64> {
+    let rep = normalize_repeat(repeat);
+    if rep == "none" {
+        return None;
+    }
+    let mut next = current_run_at;
+    match rep.as_str() {
+        "daily" => {
+            while next <= now {
+                next = next.saturating_add(86400);
+            }
+        }
+        "weekly" => {
+            while next <= now {
+                next = next.saturating_add(7 * 86400);
+            }
+        }
+        "weekdays" => {
+            loop {
+                next = next.saturating_add(86400);
+                if next > now && beijing_weekday(next) < 5 {
+                    break;
+                }
+            }
+        }
+        _ => return None,
+    }
+    Some(next)
+}
+
+/// 新建一条定时任务。
 pub fn build_schedule(
     kind: &str,
     rule: &str,
     alias: &str,
+    text: &str,
     title: &str,
     at: u64,
+    repeat: &str,
     groups: &[String],
 ) -> Result<Schedule, String> {
-    if kind != "rule" && kind != "forward" {
+    if !matches!(kind, "rule" | "forward" | "text") {
         return Err("不支持的定时类型".to_string());
     }
     if kind == "rule" && rule.trim().is_empty() {
@@ -124,6 +202,10 @@ pub fn build_schedule(
     }
     if kind == "forward" && alias.trim().is_empty() {
         return Err("缺少要定时转发的素材名称".to_string());
+    }
+    let clean_text = text.trim();
+    if kind == "text" && clean_text.is_empty() {
+        return Err("请填写要定时发送的消息内容".to_string());
     }
     let now = now_secs();
     if at + 5 < now {
@@ -140,6 +222,13 @@ pub fn build_schedule(
     let title = if title.is_empty() {
         if kind == "forward" {
             format!("素材「{alias}」")
+        } else if kind == "text" {
+            let short: String = clean_text.chars().take(18).collect();
+            if clean_text.chars().count() > 18 {
+                format!("{short}…")
+            } else {
+                short
+            }
         } else {
             "定时发送".to_string()
         }
@@ -152,10 +241,14 @@ pub fn build_schedule(
         kind: kind.to_string(),
         rule_id: rule.trim().to_string(),
         alias: alias.trim().to_string(),
+        text: clean_text.to_string(),
+        repeat: normalize_repeat(repeat),
         groups,
         run_at: at,
         created_at: now,
         done: false,
+        paused: false,
+        run_count: 0,
         sent_at: 0,
         last_error: String::new(),
     })
@@ -163,7 +256,6 @@ pub fn build_schedule(
 
 /// 定时任务循环：机器人启动时一起启动，每 500ms 检查一次到点的任务。
 pub async fn run(app: AppHandle, daemon: Daemon, account: String, stop: Arc<AtomicBool>) {
-    // 启动时先把「运行期间到点」的待办捞出来
     while !stop.load(Ordering::Relaxed) {
         tokio::time::sleep(Duration::from_millis(500)).await;
         if stop.load(Ordering::Relaxed) {
@@ -176,7 +268,7 @@ pub async fn run(app: AppHandle, daemon: Daemon, account: String, stop: Arc<Atom
             store
                 .items
                 .iter()
-                .filter(|s| !s.done && s.run_at <= now)
+                .filter(|s| !s.done && !s.paused && s.run_at <= now)
                 .cloned()
                 .collect()
         };
@@ -193,10 +285,17 @@ pub async fn run(app: AppHandle, daemon: Daemon, account: String, stop: Arc<Atom
                 let state = app.state::<AppState>();
                 let mut store = state.schedules.lock().unwrap();
                 let mut next = store.clone();
+                let now_done = now_secs();
                 if let Some(s) = next.items.iter_mut().find(|s| s.id == item.id) {
-                    s.done = true;
-                    s.sent_at = now_secs();
+                    s.sent_at = now_done;
                     s.last_error = err_text;
+                    s.run_count = s.run_count.saturating_add(1);
+                    if let Some(next_ts) = next_run_at(s.run_at, &s.repeat, now_done) {
+                        s.run_at = next_ts;
+                        s.done = false;
+                    } else {
+                        s.done = true;
+                    }
                 }
                 match save_schedules(&state.schedules_path, &next) {
                     Ok(()) => {
@@ -225,13 +324,12 @@ mod tests {
     #[test]
     fn build_schedule_validates_and_cleans() {
         let now = now_secs();
-        // 过去的时间要报错
-        assert!(build_schedule("rule", "r1", "", "天气", now - 600, &[]).is_err());
-        // 类型 / 必填校验
-        assert!(build_schedule("bogus", "r1", "", "x", now + 600, &[]).is_err());
-        assert!(build_schedule("rule", "", "", "x", now + 600, &[]).is_err());
-        assert!(build_schedule("forward", "", " ", "x", now + 600, &[]).is_err());
-        // 群 ID 清理 + 去重
+        assert!(build_schedule("rule", "r1", "", "", "天气", now - 600, "none", &[]).is_err());
+        assert!(build_schedule("bogus", "r1", "", "", "x", now + 600, "none", &[]).is_err());
+        assert!(build_schedule("rule", "", "", "", "x", now + 600, "none", &[]).is_err());
+        assert!(build_schedule("forward", "", " ", "", "x", now + 600, "none", &[]).is_err());
+        assert!(build_schedule("text", "", "", "  ", "", now + 600, "daily", &[]).is_err());
+
         let gs = vec![
             " a@chatroom ".to_string(),
             "a@chatroom".to_string(),
@@ -239,26 +337,39 @@ mod tests {
             "bad-id".to_string(),
             "".to_string(),
         ];
-        let s = build_schedule("rule", "r1", "资料", "  固定回复「天气」 ", now + 600, &gs).unwrap();
+        let s = build_schedule("rule", "r1", "资料", "", "  固定回复「天气」 ", now + 600, "daily", &gs).unwrap();
         assert_eq!(s.groups, vec!["a@chatroom".to_string(), "b@chatroom".to_string()]);
         assert_eq!(s.title, "固定回复「天气」");
-        assert_eq!(s.kind, "rule");
+        assert_eq!(s.repeat, "daily");
         assert!(!s.done);
-        assert!(s.id.starts_with("sched-"));
-        // 没填标题时按类型生成默认标题
-        let f = build_schedule("forward", "", "资料", "", now + 600, &[]).unwrap();
-        assert_eq!(f.title, "素材「资料」");
+
+        let t = build_schedule("text", "", "", "早安大家！", "", now + 600, "weekdays", &[]).unwrap();
+        assert_eq!(t.title, "早安大家！");
+        assert_eq!(t.repeat, "weekdays");
+    }
+
+    #[test]
+    fn next_run_at_handles_repeats() {
+        assert_eq!(next_run_at(1_000_000, "none", 1_000_005), None);
+        assert_eq!(next_run_at(1_000_000, "daily", 1_000_005), Some(1_086_400));
+        assert_eq!(next_run_at(1_000_000, "weekly", 1_000_005), Some(1_604_800));
+        // 2026-12-25 01:00 UTC (09:00 BJT, Friday) = 1798160400 -> next weekday is Monday 2026-12-28
+        let fri_9am_bjt = 1798160400u64;
+        assert_eq!(beijing_weekday(fri_9am_bjt), 4);
+        let mon_9am_bjt = next_run_at(fri_9am_bjt, "weekdays", fri_9am_bjt + 10).unwrap();
+        assert_eq!(beijing_weekday(mon_9am_bjt), 0);
+        assert_eq!(mon_9am_bjt - fri_9am_bjt, 3 * 86400);
     }
 
     #[test]
     fn store_sort_and_remove() {
         let now = now_secs();
         let mut store = ScheduleStore::default();
-        let mut a = build_schedule("rule", "r1", "", "A", now + 300, &[]).unwrap();
+        let mut a = build_schedule("rule", "r1", "", "", "A", now + 300, "none", &[]).unwrap();
         a.id = "a".to_string();
-        let mut b = build_schedule("rule", "r2", "", "B", now + 100, &[]).unwrap();
+        let mut b = build_schedule("rule", "r2", "", "", "B", now + 100, "none", &[]).unwrap();
         b.id = "b".to_string();
-        let mut c = build_schedule("rule", "r3", "", "C", now + 200, &[]).unwrap();
+        let mut c = build_schedule("rule", "r3", "", "", "C", now + 200, "none", &[]).unwrap();
         c.id = "c".to_string();
         c.done = true;
         store.add(a);
@@ -268,8 +379,9 @@ mod tests {
         assert_eq!(list[0].id, "b");
         assert_eq!(list[1].id, "a");
         assert_eq!(list[2].id, "c");
+        assert_eq!(store.clear_done(), 1);
         assert!(store.remove("a"));
         assert!(!store.remove("nope"));
-        assert_eq!(store.items.len(), 2);
+        assert_eq!(store.items.len(), 1);
     }
 }

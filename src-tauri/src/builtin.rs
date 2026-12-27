@@ -28,6 +28,8 @@ fn task(
         api: ApiConfig::default(),
         builtin: true,
         title: title.to_string(),
+        cooldown_secs: 0,
+        reply_chance: 100,
     }
 }
 
@@ -165,6 +167,8 @@ mod tests {
             api: ApiConfig::default(),
             builtin: false,
             title: String::new(),
+            cooldown_secs: 0,
+            reply_chance: 100,
         };
         existing.push(user);
         let (merged, changed) = merge_builtin(existing);

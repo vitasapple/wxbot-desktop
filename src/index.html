@@ -3,114 +3,176 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>wxbot · 微信群关键词回复</title>
+  <title>wxbot · 微信群自动回复</title>
   <link rel="stylesheet" href="style.css" />
 </head>
 <body>
   <div class="app">
     <!-- 左侧导航 -->
     <aside class="sidebar">
-      <div class="side-title"><span class="side-logo">🐾</span><span>wxbot 面板</span></div>
+      <div class="brand">
+        <span class="brand-logo">🐾</span>
+        <div class="brand-text">
+          <span class="brand-name">wxbot</span>
+          <span class="brand-ver" id="side-ver">v0.10.0</span>
+        </div>
+      </div>
+
       <nav class="nav" id="nav">
-        <button class="nav-item active" data-page="login"><span class="nav-ico">🔐</span>登录</button>
-        <button class="nav-item" data-page="groups"><span class="nav-ico">👥</span>群聊</button>
-        <button class="nav-item" data-page="tasks"><span class="nav-ico">📋</span>任务表</button>
-        <button class="nav-item" data-page="static"><span class="nav-ico">💬</span>固定回复</button>
-        <button class="nav-item" data-page="api"><span class="nav-ico">🌐</span>接口回复</button>
-        <button class="nav-item" data-page="features"><span class="nav-ico">🎮</span>内置玩法</button>
-        <button class="nav-item" data-page="schedules"><span class="nav-ico">⏰</span>定时发送</button>
-        <button class="nav-item" data-page="tutorial"><span class="nav-ico">📖</span>教程</button>
-        <button class="nav-item" data-page="settings"><span class="nav-ico">⚙️</span>设置</button>
+        <button class="nav-item active" data-page="login">
+          <span class="nav-ico">🔐</span><span class="nav-label">控制台</span>
+        </button>
+        <button class="nav-item" data-page="groups">
+          <span class="nav-ico">👥</span><span class="nav-label">群聊</span>
+          <span class="nav-badge hidden" id="badge-groups">0</span>
+        </button>
+        <button class="nav-item" data-page="tasks">
+          <span class="nav-ico">📋</span><span class="nav-label">任务表</span>
+        </button>
+        <button class="nav-item" data-page="static">
+          <span class="nav-ico">💬</span><span class="nav-label">固定回复</span>
+          <span class="nav-badge hidden" id="badge-static">0</span>
+        </button>
+        <button class="nav-item" data-page="api">
+          <span class="nav-ico">🌐</span><span class="nav-label">接口回复</span>
+          <span class="nav-badge hidden" id="badge-api">0</span>
+        </button>
+        <button class="nav-item" data-page="features">
+          <span class="nav-ico">🎮</span><span class="nav-label">内置玩法</span>
+          <span class="nav-badge hidden" id="badge-features">0</span>
+        </button>
+        <button class="nav-item" data-page="ai">
+          <span class="nav-ico">🤖</span><span class="nav-label">AI 对话</span>
+          <span class="nav-badge on hidden" id="badge-ai">ON</span>
+        </button>
+        <button class="nav-item" data-page="schedules">
+          <span class="nav-ico">⏰</span><span class="nav-label">定时发送</span>
+          <span class="nav-badge hidden" id="badge-schedules">0</span>
+        </button>
+        <button class="nav-item" data-page="tutorial">
+          <span class="nav-ico">📖</span><span class="nav-label">帮助</span>
+        </button>
+        <button class="nav-item" data-page="settings">
+          <span class="nav-ico">⚙️</span><span class="nav-label">设置</span>
+        </button>
       </nav>
+
       <div class="side-foot">
         <div class="side-pill" id="side-daemon"><i></i><span>daemon 检测中</span></div>
-        <div class="side-pill" id="side-bot"><i></i><span>机器人未运行</span></div>
+        <div class="side-pill" id="side-bot"><i></i><span>未运行</span></div>
       </div>
     </aside>
 
     <!-- 右侧内容 -->
     <main class="content" id="content">
-      <!-- ① 登录 -->
+      <!-- ① 控制台（登录 + 机器人 + 日志） -->
       <section class="page" id="page-login">
-        <div class="card">
-          <div class="card-head">
-            <h2>微信登录</h2>
-            <span class="pill pink" id="login-pill"><i></i>未登录</span>
-          </div>
+        <div class="dash-top">
+          <div class="card">
+            <div class="card-head">
+              <h2>微信账号</h2>
+              <span class="pill pink" id="login-pill"><i></i>未登录</span>
+            </div>
 
-          <div id="login-idle">
-            <p class="desc">用一个微信号扫码登录为机器人（建议小号）。登录后，该微信号所在群的新消息会按规则自动回复。</p>
-            <button class="btn teal" id="btn-start-login">获取登录二维码</button>
-          </div>
+            <div id="login-idle">
+              <p class="desc">扫码登录机器人账号（建议小号）。</p>
+              <button class="btn primary" id="btn-start-login">获取二维码</button>
+            </div>
 
-          <div id="login-qr" class="qr-wrap hidden">
-            <div class="qr-box"><img id="qr-img" width="176" height="176" alt="登录二维码" /></div>
-            <div class="qr-side">
-              <p>① 手机微信「扫一扫」扫左边二维码</p>
-              <p>② 手机上点击「确认登录」</p>
-              <p>③ 点下面按钮完成登录</p>
-              <div class="row">
-                <button class="btn teal" id="btn-confirm-login">确认登录</button>
-                <button class="btn yellow" id="btn-refresh-qr">刷新二维码</button>
+            <div id="login-qr" class="qr-wrap hidden">
+              <div class="qr-box"><img id="qr-img" width="156" height="156" alt="登录二维码" /></div>
+              <div class="qr-side">
+                <p>1. 微信扫码并在手机确认</p>
+                <p>2. 点击下方完成登录</p>
+                <div class="row">
+                  <button class="btn primary small" id="btn-confirm-login">确认登录</button>
+                  <button class="btn secondary small" id="btn-refresh-qr">刷新</button>
+                </div>
+                <p class="hint" id="login-hint"></p>
               </div>
-              <p class="hint" id="login-hint"></p>
+            </div>
+
+            <div id="login-ok" class="ok-row hidden">
+              <div class="ok-info">
+                <span class="ok-label">当前账号</span>
+                <span class="ok-text" id="login-ok-text">-</span>
+              </div>
+              <button class="btn ghost small" id="btn-logout">退出登录</button>
             </div>
           </div>
 
-          <div id="login-ok" class="ok-row hidden">
-            <span class="pill green"><i></i>已登录</span>
-            <span class="ok-text" id="login-ok-text"></span>
-            <button class="btn white small" id="btn-logout">退出登录</button>
-          </div>
-        </div>
-
-        <div class="card">
-          <div class="card-head">
-            <h2>机器人</h2>
-            <div class="row">
-              <button class="btn teal" id="btn-bot-start">▶ 启动机器人</button>
-              <button class="btn yellow" id="btn-bot-stop">■ 停止</button>
+          <div class="card">
+            <div class="card-head">
+              <h2>机器人服务</h2>
+              <div class="row">
+                <button class="btn primary small" id="btn-bot-start">▶ 启动</button>
+                <button class="btn secondary small" id="btn-bot-stop">■ 停止</button>
+              </div>
+            </div>
+            <p class="desc" id="bot-summary">请先完成微信扫码登录。</p>
+            <div class="stat-row">
+              <div class="stat-box">
+                <span class="stat-num" id="stat-handled">0</span>
+                <span class="stat-lbl">本次已回复</span>
+              </div>
+              <div class="stat-box">
+                <span class="stat-num" id="stat-groups">0</span>
+                <span class="stat-lbl">已启用群聊</span>
+              </div>
+              <div class="stat-box">
+                <span class="stat-num" id="stat-rules">0</span>
+                <span class="stat-lbl">启用规则</span>
+              </div>
             </div>
           </div>
-          <p class="desc" id="bot-summary">先在上方完成微信扫码登录，再点「启动机器人」。</p>
         </div>
 
-        <div class="card">
+        <div class="card log-card">
           <div class="card-head">
             <h2>运行日志</h2>
-            <button class="btn yellow small" id="btn-clear-log">清空</button>
+            <div class="row">
+              <button class="btn ghost small" id="btn-copy-log">复制</button>
+              <button class="btn ghost small" id="btn-clear-log">清空</button>
+            </div>
           </div>
           <div class="logs" id="log-box"></div>
         </div>
       </section>
 
-      <!-- ①½ 群聊管理（读出所有群 + 每群是否启用机器人） -->
+      <!-- ② 群聊管理 -->
       <section class="page hidden" id="page-groups">
         <div class="card">
           <div class="card-head">
-            <h2>群聊管理</h2>
+            <div>
+              <h2>群聊管理</h2>
+              <p class="sub-desc">仅已开启的群会自动回复，新群默认关闭。</p>
+            </div>
             <div class="row">
-              <button class="btn teal small" id="btn-refresh-groups">🔄 刷新群列表</button>
-              <button class="btn yellow small" id="btn-groups-all-on">全部开启</button>
-              <button class="btn white small" id="btn-groups-all-off">全部关闭</button>
+              <button class="btn primary small" id="btn-refresh-groups">🔄 刷新群列表</button>
+              <button class="btn secondary small" id="btn-groups-all-on">全部开启</button>
+              <button class="btn ghost small" id="btn-groups-all-off">全部关闭</button>
             </div>
           </div>
-          <p class="desc">机器人会读出这个微信号加入的<b>所有群聊</b>。只有在这里<b>打开开关</b>的群才会自动回复（新群默认关闭）；固定回复、接口回复和内置玩法都只在已启用的群里生效。</p>
+          <div class="toolbar">
+            <input class="search-input" id="group-search" type="search" placeholder="搜索群名或群 ID…" autocomplete="off" />
+            <span class="muted" id="groups-summary"></span>
+          </div>
           <p class="hint" id="groups-hint"></p>
-          <div id="groups-empty" class="empty hidden">还没有读到群聊：先在「登录」页完成扫码登录，再点右上角「🔄 刷新群列表」。</div>
+          <div id="groups-empty" class="empty hidden">暂无群聊，请先登录后点击「刷新群列表」。</div>
           <ul id="group-list" class="rule-list"></ul>
-          <p class="muted" id="groups-summary"></p>
         </div>
       </section>
 
-      <!-- ② 任务表（内置关键词任务表 + 全部任务一览） -->
+      <!-- ③ 任务表（内置任务） -->
       <section class="page hidden" id="page-tasks">
         <div class="card">
           <div class="card-head">
-            <h2>关键词任务表</h2>
-            <button class="btn yellow small" id="btn-reset-builtin">恢复默认任务</button>
+            <div>
+              <h2>内置任务表</h2>
+              <p class="sub-desc">默认内置规则，按顺序匹配第一条命中即回复。</p>
+            </div>
+            <button class="btn secondary small" id="btn-reset-builtin">恢复默认</button>
           </div>
-          <p class="desc">内置任务随应用一起发布、默认全部开启：机器人启动后，群里消息命中表里任意关键词就会自动回复（按顺序匹配，命中第一条就停止）。可以单独关掉某个任务，也可以在「固定回复 / 接口回复」里添加自己的任务。</p>
           <div class="table-wrap">
             <table class="task-table">
               <thead>
@@ -119,24 +181,27 @@
                   <th>关键词</th>
                   <th>类型</th>
                   <th>回复内容</th>
-                  <th>开关</th>
+                  <th>操作</th>
                 </tr>
               </thead>
               <tbody id="tasks-tbody"></tbody>
             </table>
           </div>
-          <p class="muted" id="tasks-summary"></p>
+          <p class="muted foot-note" id="tasks-summary"></p>
         </div>
       </section>
 
-      <!-- ③ 固定回复 -->
+      <!-- ④ 固定回复 -->
       <section class="page hidden" id="page-static">
-        <div class="card">
-          <div class="card-head"><h2>添加固定回复</h2></div>
+        <div class="card" id="static-form-card">
+          <div class="card-head">
+            <h2 id="static-form-title">添加固定回复</h2>
+            <button class="btn ghost small hidden" id="static-edit-cancel" type="button">取消编辑</button>
+          </div>
           <form id="static-form" class="form-grid">
             <div class="field grow2">
-              <label for="static-keywords">关键词（多个用逗号分隔）</label>
-              <input id="static-keywords" type="text" placeholder="例如：天气" autocomplete="off" />
+              <label for="static-keywords">关键词（逗号分隔）</label>
+              <input id="static-keywords" type="text" placeholder="例如：进群, 资料" autocomplete="off" />
             </div>
             <div class="field w-s">
               <label for="static-match">匹配方式</label>
@@ -150,32 +215,40 @@
               <label for="static-type">回复类型</label>
               <select id="static-type">
                 <option value="text">📝 文本</option>
-                <option value="image">🖼️ 图片（可多条）</option>
+                <option value="image">🖼️ 图片</option>
                 <option value="link">🔗 链接卡片</option>
                 <option value="card">🪪 微信名片</option>
-                <option value="forward">📨 合并转发（折叠消息）</option>
+                <option value="forward">📨 合并转发</option>
               </select>
+            </div>
+            <div class="field w-xs">
+              <label for="static-cooldown">冷却(秒)</label>
+              <input id="static-cooldown" type="number" min="0" max="86400" value="0" />
+            </div>
+            <div class="field w-xs">
+              <label for="static-chance">概率(%)</label>
+              <input id="static-chance" type="number" min="1" max="100" value="100" />
             </div>
 
             <div class="field full">
-              <label>适用群聊（不选 = 所有已启用的群）</label>
+              <label>适用群聊（不选 = 所有已启用群）</label>
               <div class="group-picker" id="static-groups"></div>
             </div>
 
-            <!-- 文本 -->
+            <!-- 文本（支持多行） -->
             <div class="field full" id="static-reply-text">
               <label for="static-reply">回复内容</label>
-              <input id="static-reply" type="text" placeholder="例如：123" autocomplete="off" />
+              <textarea id="static-reply" rows="2" placeholder="输入自动回复内容（支持换行和下方占位符）"></textarea>
             </div>
 
             <!-- 图片（可多条） -->
             <div class="form-sub hidden" id="static-reply-media">
               <div class="field full">
-                <label for="static-media-source" id="static-media-label">图片文件路径或图片链接（每行一个，可发多张）</label>
-                <textarea id="static-media-source" rows="2" spellcheck="false" placeholder="例如：C:\pics\1.jpg&#10;或 https://example.com/a.png"></textarea>
+                <label for="static-media-source" id="static-media-label">图片路径或链接（每行一个，可多张）</label>
+                <textarea id="static-media-source" rows="2" spellcheck="false" placeholder="C:\pics\1.jpg&#10;https://example.com/a.png"></textarea>
               </div>
               <div class="row">
-                <button type="button" class="btn yellow small" id="static-pick">📂 选择文件</button>
+                <button type="button" class="btn secondary small" id="static-pick">📂 选择文件</button>
                 <span class="hint" id="static-pick-hint"></span>
               </div>
             </div>
@@ -184,18 +257,18 @@
             <div class="form-sub hidden" id="static-reply-link">
               <div class="field grow3">
                 <label for="static-link-url">链接地址</label>
-                <input id="static-link-url" type="text" placeholder="https://example.com/post" autocomplete="off" />
+                <input id="static-link-url" type="text" placeholder="https://example.com" autocomplete="off" />
               </div>
               <div class="field grow2">
                 <label for="static-link-title">卡片标题</label>
-                <input id="static-link-title" type="text" placeholder="例如：推荐阅读" autocomplete="off" />
+                <input id="static-link-title" type="text" placeholder="标题" autocomplete="off" />
               </div>
               <div class="field grow3">
                 <label for="static-link-desc">描述（可选）</label>
-                <input id="static-link-desc" type="text" placeholder="标题下面的一行小字" autocomplete="off" />
+                <input id="static-link-desc" type="text" placeholder="副标题描述" autocomplete="off" />
               </div>
               <div class="field grow2">
-                <label for="static-link-thumb">封面图链接（可选）</label>
+                <label for="static-link-thumb">封面图（可选）</label>
                 <input id="static-link-thumb" type="text" placeholder="https://example.com/cover.jpg" autocomplete="off" />
               </div>
             </div>
@@ -203,54 +276,87 @@
             <!-- 名片 -->
             <div class="form-sub hidden" id="static-reply-card">
               <div class="field grow2">
-                <label for="static-card-id">联系人 ID（填 self 表示机器人自己的名片）</label>
+                <label for="static-card-id">联系人 ID（self = 机器人自己）</label>
                 <input id="static-card-id" type="text" placeholder="self 或 wxid_xxx / gh_xxx" autocomplete="off" />
               </div>
             </div>
 
-            <!-- 合并转发（折叠消息 / 聊天记录卡片） -->
+            <!-- 合并转发 -->
             <div class="form-sub hidden" id="static-reply-forward">
               <div class="field grow2">
-                <label for="static-fwd-alias">素材名称（私聊里用 存%名称 保存的那张聊天记录卡片）</label>
+                <label for="static-fwd-alias">素材名称（私聊引用卡片发送 存%名称 保存）</label>
                 <input id="static-fwd-alias" type="text" placeholder="例如：资料" autocomplete="off" />
               </div>
             </div>
 
-            <div class="field w-xxs form-submit">
-              <button class="btn teal" type="submit">＋ 添加</button>
+            <div class="form-foot full">
+              <div class="ph-bar" data-target="static">
+                <span class="ph-label">占位符：</span>
+                <button type="button" class="ph-chip" data-ph="{sender_name}">{sender_name} 昵称</button>
+                <button type="button" class="ph-chip" data-ph="{keyword}">{keyword} 关键词</button>
+                <button type="button" class="ph-chip" data-ph="{text}">{text} 原文</button>
+                <button type="button" class="ph-chip" data-ph="{sender}">{sender} ID</button>
+                <button type="button" class="ph-chip" data-ph="{group}">{group} 群ID</button>
+              </div>
+              <button class="btn primary" id="static-submit-btn" type="submit">＋ 添加规则</button>
             </div>
           </form>
           <p class="form-error" id="static-error"></p>
-          <p class="tip">各种类型的输入里都支持占位符：<code>{keyword}</code> 命中的关键词 · <code>{text}</code> 完整消息 · <code>{sender}</code> 发送者 · <code>{group}</code> 群 ID。图片可以填本机文件路径，也可以填 http(s) 链接（机器人会自动下载后发送）；<b>支持一次发多张</b>（每行一个，一行发一条）。<b>合并转发（折叠消息）</b>：先把做好的聊天记录卡片私聊发给机器人，<b>引用</b>这张卡片并发送 <code>存%资料</code> 保存素材；这里素材名称填「资料」，群里发关键词就会把这张卡片原样转到群里。</p>
         </div>
 
         <div class="card">
           <div class="card-head">
-            <h2>固定回复列表</h2>
-            <span class="muted" id="static-count"></span>
+            <h2>自定义规则列表</h2>
+            <div class="row">
+              <input class="search-input compact" id="static-search" type="search" placeholder="筛选关键词或内容…" autocomplete="off" />
+              <button class="btn ghost small" id="btn-export-rules" type="button">导出</button>
+              <button class="btn ghost small" id="btn-import-rules" type="button">导入</button>
+              <input id="import-rules-file" type="file" accept=".json,application/json" class="hidden" />
+              <span class="muted" id="static-count"></span>
+            </div>
           </div>
-          <div id="static-empty" class="empty hidden">还没有固定回复。加一条试试：关键词「天气」→ 回复「123」。</div>
+          <div id="static-empty" class="empty hidden">还没有自定义规则，在上方添加一条试试。</div>
           <ul id="static-list" class="rule-list"></ul>
         </div>
 
         <div class="card">
+          <div class="card-head"><h2>🔍 规则匹配测试</h2></div>
+          <div class="sim-bar">
+            <select id="sim-group"><option value="">任意已启用群</option></select>
+            <input id="sim-text" type="text" placeholder="输入一句模拟消息，例如：明天泉州天气 / ai 你好" autocomplete="off" />
+            <button class="btn secondary small" id="btn-sim-run" type="button">测试匹配</button>
+          </div>
+          <div class="sim-out hidden" id="sim-result"></div>
+        </div>
+
+        <div class="card">
           <div class="card-head">
-            <h2>已保存的素材（聊天记录 / 折叠消息）</h2>
+            <h2>已保存素材（合并转发）</h2>
             <span class="muted" id="material-count"></span>
           </div>
-          <div id="material-empty" class="empty hidden">还没有素材。私聊机器人，<b>引用</b>一张「聊天记录」卡片并发送 <code>存%资料</code> 即可保存；发 <code>删%资料</code> 或点下面的「删除」都能移除。</div>
+          <div id="material-empty" class="empty hidden">暂无素材：私聊机器人引用聊天记录卡片并发送 <code>存%名称</code> 即可保存。</div>
           <ul id="material-list" class="rule-list"></ul>
         </div>
       </section>
 
-      <!-- ④ 接口回复 -->
+      <!-- ⑤ 接口回复 -->
       <section class="page hidden" id="page-api">
-        <div class="card">
-          <div class="card-head"><h2>添加接口回复</h2></div>
+        <div class="card" id="api-form-card">
+          <div class="card-head">
+            <h2 id="api-form-title">添加接口回复</h2>
+            <button class="btn ghost small hidden" id="api-edit-cancel" type="button">取消编辑</button>
+          </div>
+          <div class="tpl-bar" id="api-tpl-bar">
+            <span class="ph-label">常用模板：</span>
+            <button type="button" class="tpl-chip" data-tpl="express">📦 查快递</button>
+            <button type="button" class="tpl-chip" data-tpl="hot">🔥 今日热搜</button>
+            <button type="button" class="tpl-chip" data-tpl="webhook">🤖 外部 AI / Webhook</button>
+            <button type="button" class="tpl-chip" data-tpl="image">🖼️ 图片接口</button>
+          </div>
           <form id="api-form" class="form-grid">
             <div class="field grow2">
-              <label for="api-keywords">关键词（多个用逗号分隔）</label>
-              <input id="api-keywords" type="text" placeholder="例如：天气" autocomplete="off" />
+              <label for="api-keywords">关键词（逗号分隔）</label>
+              <input id="api-keywords" type="text" placeholder="例如：查快递, 翻译" autocomplete="off" />
             </div>
             <div class="field w-s">
               <label for="api-match">匹配方式</label>
@@ -271,273 +377,289 @@
               <label for="api-timeout">超时(秒)</label>
               <input id="api-timeout" type="number" min="1" max="30" value="8" />
             </div>
+            <div class="field w-xs">
+              <label for="api-cooldown">冷却(秒)</label>
+              <input id="api-cooldown" type="number" min="0" max="86400" value="0" />
+            </div>
+            <div class="field w-xs">
+              <label for="api-chance">概率(%)</label>
+              <input id="api-chance" type="number" min="1" max="100" value="100" />
+            </div>
             <div class="field full">
-              <label>适用群聊（不选 = 所有已启用的群）</label>
+              <label>适用群聊（不选 = 所有已启用群）</label>
               <div class="group-picker" id="api-groups"></div>
             </div>
             <div class="field full">
-              <label for="api-url">接口地址（可带占位符）</label>
-              <input id="api-url" type="text" placeholder="https://api.example.com/weather?city={keyword}" autocomplete="off" />
+              <label for="api-url">接口地址（支持占位符）</label>
+              <input id="api-url" type="text" placeholder="https://api.example.com/query?q={text}" autocomplete="off" />
             </div>
-            <div class="field full">
-              <label for="api-body">请求体模板（POST 时发送；是合法 JSON 就按 JSON 发，否则按文本发）</label>
-              <textarea id="api-body" rows="2" spellcheck="false" placeholder='{"city": "{keyword}", "text": "{text}"}'></textarea>
-            </div>
-            <div class="field grow2">
-              <label for="api-result-path">结果字段（JSON 路径，留空则用整段响应）</label>
-              <input id="api-result-path" type="text" placeholder="例如 data.text 或 content" autocomplete="off" />
+            <div class="field full hidden" id="api-body-field">
+              <label for="api-body">请求体模板（合法 JSON 自动按 JSON 发送）</label>
+              <textarea id="api-body" rows="2" spellcheck="false" placeholder='{"keyword": "{keyword}", "text": "{text}"}'></textarea>
             </div>
             <div class="field grow2">
-              <label for="api-fallback">失败兜底回复（留空则接口失败时不回复）</label>
-              <input id="api-fallback" type="text" placeholder="例如：接口开小差了，稍后再试" autocomplete="off" />
+              <label for="api-result-path">JSON 结果路径（留空 = 整段响应）</label>
+              <input id="api-result-path" type="text" placeholder="例如 data.text" autocomplete="off" />
             </div>
-            <button class="btn teal" type="submit">＋ 添加</button>
+            <div class="field grow2">
+              <label for="api-fallback">失败兜底回复（留空 = 不回复）</label>
+              <input id="api-fallback" type="text" placeholder="例如：请求失败，请稍后再试" autocomplete="off" />
+            </div>
+
+            <div class="form-foot full">
+              <div class="ph-bar" data-target="api">
+                <span class="ph-label">占位符：</span>
+                <button type="button" class="ph-chip" data-ph="{keyword}">{keyword}</button>
+                <button type="button" class="ph-chip" data-ph="{text}">{text}</button>
+                <button type="button" class="ph-chip" data-ph="{sender_name}">{sender_name}</button>
+                <button type="button" class="ph-chip" data-ph="{sender}">{sender}</button>
+                <button type="button" class="ph-chip" data-ph="{group}">{group}</button>
+              </div>
+              <div class="row">
+                <button class="btn secondary" id="api-test-btn" type="button">🧪 测试请求</button>
+                <button class="btn primary" id="api-submit-btn" type="submit">＋ 添加规则</button>
+              </div>
+            </div>
           </form>
           <p class="form-error" id="api-error"></p>
-          <p class="tip">可用占位符：<code>{keyword}</code> 命中的关键词 · <code>{text}</code> 完整消息 · <code>{sender}</code> 发送者 · <code>{group}</code> 群 ID。接口返回 JSON 时用「结果字段」取内容（支持 <code>data.list.0.text</code> 这种点号路径），返回纯文本则把结果字段留空。</p>
-          <p class="tip">接口也可以返回非文本回复：在结果里放一个带 <code>type</code> 的对象即可，例如 <code>{"type":"image","url":"https://..."}</code>、<code>{"type":"image","urls":["...","..."]}</code>（多张图）、<code>{"type":"link","url":"...","title":"...","description":"..."}</code>、<code>{"type":"card","contactId":"self"}</code>。</p>
+          <div class="test-result hidden" id="api-test-result"></div>
+
+          <details class="mini-help">
+            <summary>返回格式说明：支持纯文本或带 <code>type</code> 的 JSON 对象</summary>
+            <pre class="code-block">{"type":"text","text":"内容"}
+{"type":"image","urls":["https://...","https://..."]}
+{"type":"link","url":"https://...","title":"标题","description":"描述"}
+{"type":"card","contactId":"self"}
+{"type":"forward","alias":"资料"}</pre>
+          </details>
         </div>
 
         <div class="card">
           <div class="card-head">
-            <h2>接口回复列表</h2>
-            <span class="muted" id="api-count"></span>
+            <h2>接口规则列表</h2>
+            <div class="row">
+              <input class="search-input compact" id="api-search" type="search" placeholder="筛选关键词或接口…" autocomplete="off" />
+              <span class="muted" id="api-count"></span>
+            </div>
           </div>
-          <div id="api-empty" class="empty hidden">还没有接口回复。点上面的表单添加一条，命中关键词后会调接口并把结果回复到群里。</div>
+          <div id="api-empty" class="empty hidden">还没有接口回复规则。</div>
           <ul id="api-list" class="rule-list"></ul>
         </div>
       </section>
 
-      <!-- ④½ 内置玩法 & 常用功能 -->
+      <!-- ⑥ 内置玩法 -->
       <section class="page hidden" id="page-features">
         <div class="card">
           <div class="card-head">
-            <h2>内置玩法 &amp; 常用功能</h2>
+            <div>
+              <h2>内置玩法 &amp; 常用功能</h2>
+              <p class="sub-desc">免费接口与本地玩法，开箱即用；群内发送「功能」可查看已开启列表。</p>
+            </div>
             <div class="row">
-              <button class="btn yellow small" id="btn-features-all-on">全部开启</button>
-              <button class="btn white small" id="btn-features-all-off">全部关闭</button>
+              <button class="btn secondary small" id="btn-features-all-on">全部开启</button>
+              <button class="btn ghost small" id="btn-features-all-off">全部关闭</button>
             </div>
           </div>
-          <p class="desc">免费接口 + 本地暖群小游戏，<b>不用申请 Key</b>，每个功能都有独立开关（默认关闭，打开即用）。只在「群聊」页已启用的群里回复；群里发「功能」可以查看当前已开启的玩法，天气 / 运势 / 签到等在私聊里也能用（关闭「只回复群聊」时）。</p>
-          <p class="hint" id="features-hint"></p>
+          <div class="toolbar">
+            <div class="seg-tabs" id="features-filter">
+              <button class="seg-btn active" data-filter="all">全部</button>
+              <button class="seg-btn" data-filter="tool">常用工具</button>
+              <button class="seg-btn" data-filter="fun">暖群玩法</button>
+              <button class="seg-btn" data-filter="on">已开启</button>
+            </div>
+            <span class="hint" id="features-hint"></span>
+          </div>
         </div>
-        <div class="card">
-          <div class="card-head"><h2>🧰 常用功能</h2><span class="muted" id="features-tool-count"></span></div>
-          <ul id="features-tool-list" class="rule-list"></ul>
+
+        <div class="card" id="features-tool-card">
+          <div class="card-head"><h2>🧰 常用工具</h2><span class="muted" id="features-tool-count"></span></div>
+          <ul id="features-tool-list" class="feat-grid"></ul>
         </div>
-        <div class="card">
+        <div class="card" id="features-fun-card">
           <div class="card-head"><h2>🎉 暖群玩法</h2><span class="muted" id="features-fun-count"></span></div>
-          <ul id="features-fun-list" class="rule-list"></ul>
+          <ul id="features-fun-list" class="feat-grid"></ul>
         </div>
       </section>
 
-      <!-- ⑤ 教程 -->
-      <section class="page hidden" id="page-tutorial">
+      <!-- ⑥½ AI 大模型对话 -->
+      <section class="page hidden" id="page-ai">
         <div class="card">
           <div class="card-head">
-            <h2>使用教程</h2>
-            <span class="pill green"><i></i>v0.9.2</span>
-          </div>
-          <p class="desc">五步就能让微信群按关键词自动回复，并只在你想管的群里生效，照着点一遍即可。</p>
-          <div class="tut-steps">
-            <div class="tut-step">
-              <div class="tut-num">1</div>
-              <div><b>扫码登录</b><span>左侧「登录」→ 点「获取登录二维码」→ 手机微信扫码并确认 → 点「确认登录」。建议用小号当机器人。</span></div>
+            <div>
+              <h2>AI 大模型对话</h2>
+              <p class="sub-desc">兼容 OpenAI / DeepSeek / 通义千问等 Chat Completions 接口，支持多轮上下文。</p>
             </div>
-            <div class="tut-step">
-              <div class="tut-num">2</div>
-              <div><b>选要管的群聊</b><span>打开「群聊」页 → 点「🔄 刷新群列表」读出微信号加入的所有群 → 把要机器人回复的群<b>打开开关</b>（默认全部关闭，防止在别的群乱说话）。</span></div>
+            <label class="switch" title="开启/关闭 AI 对话"><input type="checkbox" id="ai-enabled" /><span class="slider"></span></label>
+          </div>
+
+          <div class="tpl-bar" id="ai-preset-bar">
+            <span class="ph-label">快速填入：</span>
+            <button type="button" class="tpl-chip" data-preset="deepseek">DeepSeek</button>
+            <button type="button" class="tpl-chip" data-preset="openai">OpenAI</button>
+            <button type="button" class="tpl-chip" data-preset="qwen">通义千问</button>
+          </div>
+
+          <div class="form-grid">
+            <div class="field grow3">
+              <label for="ai-base-url">API Base URL</label>
+              <input id="ai-base-url" type="text" placeholder="https://api.deepseek.com/v1" autocomplete="off" spellcheck="false" />
             </div>
-            <div class="tut-step">
-              <div class="tut-num">3</div>
-              <div><b>启动机器人</b><span>登录成功后点「启动机器人」，左下角状态变成「运行中」就开始了；只有已启用开关的群才会回复。点窗口右上角的 ✕ 不会退出，而是<b>隐藏到系统托盘</b>继续在后台运行，要真正退出请右键任务栏右下角的 wxbot 托盘图标 →「退出 wxbot」。</span></div>
+            <div class="field grow2">
+              <label for="ai-model">模型名称</label>
+              <input id="ai-model" type="text" placeholder="deepseek-chat" autocomplete="off" spellcheck="false" />
             </div>
-            <div class="tut-step">
-              <div class="tut-num">4</div>
-              <div><b>直接用内置任务和玩法</b><span>「任务表」自带 5 个关键词（帮助、群规、你好、官网、名片），默认开启；「内置玩法」里有天气、签到、运势、夸夸、答案之书、冷笑话、猫猫图等，打开开关即可用。</span></div>
+            <div class="field full">
+              <label for="ai-api-key">API Key（仅存本机）</label>
+              <input id="ai-api-key" type="password" placeholder="sk-..." autocomplete="off" spellcheck="false" />
             </div>
-            <div class="tut-step">
-              <div class="tut-num">5</div>
-              <div><b>加自己的关键词</b><span>在「固定回复」加固定内容（文本 / 图片 / 链接 / 名片 / 合并转发），在「接口回复」加调用接口再回复的规则；表单里还能指定「适用群聊」。</span></div>
+            <div class="field grow2">
+              <label for="ai-prefix">触发前缀（逗号分隔）</label>
+              <input id="ai-prefix" type="text" placeholder="ai, /ai, 问" autocomplete="off" />
+            </div>
+            <div class="field w-xs">
+              <label for="ai-turns">记忆轮数</label>
+              <input id="ai-turns" type="number" min="0" max="20" value="6" />
+            </div>
+            <div class="field w-m" style="justify-content:center; padding-bottom:6px;">
+              <label class="group-chip" style="width:fit-content;"><input type="checkbox" id="ai-mention" /><span>@机器人触发</span></label>
+            </div>
+            <div class="field full">
+              <label for="ai-prompt">系统提示词</label>
+              <textarea id="ai-prompt" rows="2" placeholder="你是一个友善、简洁的微信群助手…"></textarea>
+            </div>
+            <div class="field full">
+              <label>适用群聊（不选 = 所有已启用群）</label>
+              <div class="group-picker" id="ai-groups"></div>
             </div>
           </div>
-        </div>
 
-        <div class="card">
-          <div class="card-head"><h2>关闭窗口与退出（系统托盘）</h2></div>
-          <ul class="tut-ol">
-            <li>点窗口右上角的 <b>✕</b>：窗口隐藏到系统托盘，机器人继续在后台运行，定时任务照常发送。</li>
-            <li><b>左键单击</b>托盘里的 wxbot 图标：重新显示主界面。</li>
-            <li><b>右键单击</b>托盘图标 →「显示主界面」/「退出 wxbot」：只有点「退出 wxbot」才会真正结束后台程序。</li>
-            <li>注意：退出 wxbot 只关闭本软件，微信后台服务 wx.exe 仍在托盘运行，下次打开 wxbot 会自动复用登录状态。</li>
-          </ul>
-        </div>
-
-        <div class="card">
-          <div class="card-head"><h2>左侧页面都做什么</h2></div>
-          <div class="tut-nav-list">
-            <div class="tut-nav-row"><b>🔐 登录</b><span>扫码登录微信、启动 / 停止机器人、查看运行日志</span></div>
-            <div class="tut-nav-row"><b>👥 群聊</b><span>读出微信号加入的所有群聊；每个群单独开关，只有打开开关的群机器人才会回复；支持全部开启 / 全部关闭</span></div>
-            <div class="tut-nav-row"><b>📋 任务表</b><span>内置关键词任务：看内置有哪些关键词和回复，单独开关或「恢复默认任务」</span></div>
-            <div class="tut-nav-row"><b>💬 固定回复</b><span>自己加的关键词 → 固定回复（文本 / 图片 / 链接卡片 / 微信名片 / 合并转发）；可指定这条规则只在某几个群生效；页面底部可查看、删除已保存的聊天记录素材</span></div>
-            <div class="tut-nav-row"><b>🌐 接口回复</b><span>自己加的关键词 → 调一个 HTTP 接口 → 把接口返回的内容发到群里（例如接天气接口）；同样可指定适用群聊</span></div>
-            <div class="tut-nav-row"><b>🎮 内置玩法</b><span>内置的常用功能和暖群玩法（天气、一言、猫猫图、狗狗图、签到排行、今日运势、夸夸、答案之书、帮我选、冷笑话），每个都有独立开关，打开即用</span></div>
-            <div class="tut-nav-row"><b>⏰ 定时发送</b><span>给任意一条保存好的消息（任务、固定回复、接口回复、素材）设置日期 + 时间，到点自动发到指定群；在这里查看待发送 / 已发送记录和删除</span></div>
-            <div class="tut-nav-row"><b>📖 教程</b><span>就是这一页，忘了怎么配可以回来翻</span></div>
-            <div class="tut-nav-row"><b>⚙️ 设置</b><span>回复冷却时间、是否只回复群聊、天气数据源（和风天气 / Open-Meteo）、数据目录</span></div>
+          <div class="form-foot" style="margin-top:10px;">
+            <div class="row">
+              <button class="btn primary small" id="btn-ai-save" type="button">保存 AI 配置</button>
+              <button class="btn ghost small" id="btn-ai-clear" type="button">清空对话记忆</button>
+              <span class="hint ok" id="ai-hint"></span>
+            </div>
+            <span class="muted">群内发「重置对话」可清空当前群记忆</span>
           </div>
         </div>
 
         <div class="card">
-          <div class="card-head"><h2>固定回复的类型</h2></div>
-          <div class="table-wrap tut-table-wrap">
-            <table class="task-table tut-table">
-              <thead><tr><th>类型</th><th>怎么填</th></tr></thead>
-              <tbody>
-                <tr><td><span class="type-chip">文本</span></td><td>直接写要回复的话，例如「123」</td></tr>
-                <tr><td><span class="type-chip image">图片</span></td><td><b>支持一次发多条</b>：每行一个图片路径或链接，一行发一条，按顺序发；也可以点「选择文件」逐个添加。例如：<br><code>C:\pics\1.jpg</code><br><code>https://example.com/a.png</code></td></tr>
-                <tr><td><span class="type-chip link">链接</span></td><td>填链接地址 + 卡片标题（必填），描述和封面图链接可选</td></tr>
-                <tr><td><span class="type-chip card">名片</span></td><td>填 <code>self</code> 表示机器人自己的名片，也可以填 <code>wxid_xxx</code>（联系人）或 <code>gh_xxx</code>（公众号）</td></tr>
-                <tr><td><span class="type-chip forward">合并转发</span></td><td>把保存的聊天记录卡片（折叠消息）原样转发到当前群。<b>先存素材</b>：私聊机器人 → 把做好的合并转发卡片发过去 → <b>引用</b>这张卡片 → 发送 <code>存%资料</code>（分隔符是 %，名称不能带空格）。<b>再配规则</b>：关键词填「资料」，类型选合并转发，素材名称填「资料」。群里发关键词就会原样转出这张卡片。素材可在本页底部「已保存的素材」里查看和删除，也可以私聊发 <code>删%资料</code></td></tr>
-              </tbody>
-            </table>
+          <div class="card-head"><h2>测试 AI 对话</h2></div>
+          <div class="sim-bar">
+            <input id="ai-test-prompt" type="text" placeholder="输入测试问题，例如：用一句话介绍晋江" autocomplete="off" />
+            <button class="btn secondary small" id="btn-ai-test" type="button">🧪 发送测试</button>
           </div>
-          <p class="tip">匹配方式：「包含关键词」最常用，消息里出现这几个字就触发；「完全相等」要求整条消息一字不差；「正则表达式」给熟悉正则的人用。多个关键词用逗号分隔。</p>
-          <p class="tip">占位符：<code>{keyword}</code> 命中的关键词 · <code>{text}</code> 完整消息 · <code>{sender}</code> 发送者 · <code>{group}</code> 群 ID，可用在回复文本、图片地址、链接和接口参数里。</p>
-        </div>
-
-        <div class="card">
-          <div class="card-head"><h2>接口回复怎么配</h2></div>
-          <ol class="tut-ol">
-            <li><b>接口地址</b>：填你的 HTTP 接口，可以带占位符，如 <code>https://api.example.com/weather?city={keyword}</code>。</li>
-            <li><b>方法</b>：GET 或 POST；POST 时可以填请求体模板，例如 <code>{"text":"{text}","sender":"{sender}"}</code>。</li>
-            <li><b>结果字段</b>：接口返回 JSON 时用点号路径取内容，如 <code>data.text</code>、<code>data.list.0.text</code>；返回纯文本就留空。</li>
-            <li><b>失败兜底</b>：接口超时或报错时回复的话，留空则不回复（失败原因会写进运行日志）。</li>
-          </ol>
-          <p class="tip">接口不只能返回文字，也可以返回指定类型的回复（带 <code>type</code> 的 JSON 对象）：</p>
-          <pre class="code-block">{"type":"text","text":"今天晴 26℃"}
-{"type":"image","url":"https://example.com/a.jpg"}
-{"type":"image","urls":["https://example.com/a.jpg","https://example.com/b.png"]}
-{"type":"link","url":"https://example.com","title":"标题","description":"描述"}
-{"type":"card","contactId":"self"}
-{"type":"forward","alias":"资料"}</pre>
-        </div>
-
-        <div class="card">
-          <div class="card-head"><h2>内置关键词任务表</h2></div>
-          <p class="desc">随软件一起发布、默认开启：群里消息命中任意一个关键词就自动回复，命中第一条即停止。v0.7.0 起原来的「天气 → 123」示例换成了真正的「天气查询」内置玩法。</p>
-          <div class="tut-kw-grid">
-            <div><span class="kw-chip">帮助</span><span class="kw-chip">菜单</span><span class="tut-kw-desc">回复任务表菜单（提示可用关键词和「功能」入口）</span></div>
-            <div><span class="kw-chip">功能</span><span class="kw-chip">玩法</span><span class="tut-kw-desc">列出当前已开启的内置玩法（始终可用，不算在开关里）</span></div>
-            <div><span class="kw-chip">群规</span><span class="tut-kw-desc">回复群规说明</span></div>
-            <div><span class="kw-chip">你好</span><span class="kw-chip">hello</span><span class="tut-kw-desc">回复打招呼</span></div>
-            <div><span class="kw-chip">官网</span><span class="kw-chip">项目地址</span><span class="tut-kw-desc">回复项目链接卡片</span></div>
-            <div><span class="kw-chip">名片</span><span class="tut-kw-desc">回复机器人自己的微信名片</span></div>
-          </div>
-          <p class="tip">在「任务表」页可以单独关掉某个内置任务，或点「恢复默认任务」一键还原；自己加的任务不受影响。内置任务对所有已启用的群生效。</p>
-        </div>
-
-        <div class="card">
-          <div class="card-head"><h2>群聊管理（只管你想管的群）</h2></div>
-          <ol class="tut-ol">
-            <li>先在「登录」页完成扫码登录（机器人只能读到已登录微信号加入的群）。</li>
-            <li>打开「群聊」页，点右上角 <b>🔄 刷新群列表</b>，软件会从微信同步并列出这个微信号加入的所有群。</li>
-            <li>每个群右侧都有开关：<b>打开</b> = 在这个群自动回复；<b>关闭</b> = 在这个群完全沉默。新读到的群默认关闭。</li>
-            <li>也可以在下方「全部开启 / 全部关闭」一次性设置；以后又进了新群，再点一次「刷新群列表」即可。</li>
-            <li>「固定回复」和「接口回复」表单里的 <b>适用群聊</b>：不勾选 = 所有已启用的群都生效；勾选某几个群 = 这条规则只在这几个群回复。</li>
-          </ol>
-        </div>
-
-        <div class="card">
-          <div class="card-head"><h2>内置玩法 &amp; 常用功能</h2></div>
-          <p class="desc">每个玩法都有独立开关（在「内置玩法」页，<b>默认关闭</b>），打开后群成员发送对应关键词就会自动回复。全部用的是免费接口或内置数据，<b>不用申请 Key、不用填任何配置</b>。</p>
-          <div class="table-wrap tut-table-wrap">
-            <table class="task-table tut-table">
-              <thead><tr><th>玩法</th><th>怎么用</th></tr></thead>
-              <tbody>
-                <tr><td><span class="type-chip link">🌤️ 天气查询</span></td><td>默认查<b>今天</b>：<code>天气</code>（按机器人电脑 IP 定位）/ <code>天气 北京</code> / <code>晋江天气</code> / <code>北京天气</code>。也可以查未来：<code>明天泉州天气</code>、<code>后天晋江天气</code>、<code>大后天石狮天气</code>、<code>周六泉州天气</code>、<code>12月28日泉州天气</code>、<code>12-28 厦门天气</code>、<code>2026年12月27日福州天气</code>（最多未来 15 天，日期已过或不合法会直接提示）。默认用 Open-Meteo + OpenStreetMap 城市库；在「设置 → 天气数据源」填好和风天气 API Host / Key 后自动改用和风天气（国内更准）。回复温度、体感、湿度、风速、高低温、降水概率和穿衣建议；查未来日期时回复当天预报（天气、高低温、降水概率、穿衣建议）</td></tr>
-                <tr><td><span class="type-chip">💬 一言 / 金句</span></td><td>发送 <code>一言</code> / <code>金句</code> / <code>语录</code>，随机一句名言或动漫台词（hitokoto.cn 免费接口）</td></tr>
-                <tr><td><span class="type-chip image">🐱 随机猫猫图</span></td><td>发送 <code>猫猫</code> / <code>来只猫</code> / <code>吸猫</code>，机器人直接发一张猫猫图片（thecatapi.com 免费接口）</td></tr>
-                <tr><td><span class="type-chip image">🐶 随机狗狗图</span></td><td>发送 <code>狗狗</code> / <code>来只狗</code> / <code>撸狗</code>，机器人直接发一张狗狗图片（dog.ceo 免费接口）</td></tr>
-                <tr><td><span class="type-chip">📅 每日签到 + 排行榜</span></td><td>发送 <code>签到</code> / <code>打卡</code>，自动记连续天数和今天第几个签到；发送 <code>签到排行</code> 看本群前 5 名。数据只存在本机 checkins.json</td></tr>
-                <tr><td><span class="type-chip">🔮 今日运势</span></td><td>发送 <code>今日运势</code> / <code>运势</code> / <code>抽签</code>，随机生成运势等级、幸运色、幸运数字和宜忌；同一个人当天结果固定（纯本地随机）</td></tr>
-                <tr><td><span class="type-chip">🌈 夸夸 / 彩虹屁</span></td><td>发送 <code>夸我</code> / <code>夸夸</code> / <code>彩虹屁</code>，随机夸你一句（本地内置，不联网）</td></tr>
-                <tr><td><span class="type-chip">📖 答案之书</span></td><td>发送 <code>答案之书</code> 或 <code>答案之书 问题</code>，随机翻出一个答案（本地内置）</td></tr>
-                <tr><td><span class="type-chip">🎲 帮我选 / 吃什么</span></td><td>发送 <code>帮我选 火锅 烧烤 麻辣烫</code> 随机选一个（支持空格、逗号、顿号、「还是」分隔）；发送 <code>吃什么</code> / <code>吃啥</code> 随机推荐一道菜</td></tr>
-                <tr><td><span class="type-chip">🧊 冷笑话</span></td><td>发送 <code>冷笑话</code> / <code>讲个笑话</code>，随机讲一个冷笑话（本地内置）</td></tr>
-              </tbody>
-            </table>
-          </div>
-          <p class="tip">内置玩法优先于「固定回复 / 接口回复」的关键词规则；例如你想自己用接口做天气，把「天气查询」的开关关掉即可。天气、猫猫图、狗狗图、一言需要电脑能上网。</p>
-        </div>
-
-        <div class="card">
-          <div class="card-head"><h2>定时发送（定时发消息）</h2></div>
-          <ol class="tut-ol">
-            <li>在「任务表」「固定回复」「接口回复」的每一条旁边，或者「固定回复」页底部「已保存的素材」旁边，都有一个 <b>⏰ 定时</b> 按钮。</li>
-            <li>点它打开弹窗，选好 <b>发送日期</b> 和 <b>发送时间</b>（精确到分钟），再选择要发到哪些群：不勾选 = 所有已启用的群；勾选 = 只发到选中的群。</li>
-            <li>点「保存定时」，到「⏰ 定时发送」页能看到这条任务、目标时间和状态（待发送 / 已发送 / 发送失败原因）。</li>
-            <li>到点后机器人按这条消息原本的内容发送：固定回复发原内容、接口回复会当场调接口、素材会转发聊天记录卡片；需要机器人「运行中」并且电脑开机联网。</li>
-            <li>待发送的任务可以在「定时发送」页删除；错过时间超过 5 分钟（比如当时电脑关机）则不会补发，并标记为失败。</li>
-          </ol>
-        </div>
-
-        <div class="card">
-          <div class="card-head"><h2>常见问题</h2></div>
-          <div class="faq">
-            <div class="faq-item"><div class="faq-q">Q：群里发关键词没反应？</div><div class="faq-a">按顺序检查：① 左下角是不是「运行中」；② 机器人是否已登录；③ 设置里「只回复群聊」是否开启（私聊测试时关掉它）；④ 关键词是否被别的规则先命中；⑤ 看「登录」页的运行日志有没有报错。</div></div>
-            <div class="faq-item"><div class="faq-q">Q：@机器人 说话或者引用某条消息，能触发吗？</div><div class="faq-a">可以。消息开头的 @某人 会被自动去掉再匹配，引用回复里的文字也会参与匹配。</div></div>
-            <div class="faq-item"><div class="faq-q">Q：为什么图片回复比文字慢一点？</div><div class="faq-a">发图片要先上传给微信再等它确认，多张会一张一张发；文字和链接卡片是直接发出的。</div></div>
-            <div class="faq-item"><div class="faq-q">Q：一次能发多少张图片？</div><div class="faq-a">规则里每行一张，一次建议不超过 10 张，单张不超过 25MB；本地图片路径和 http(s) 图片链接都可以，链接会先下载再上传。</div></div>
-            <div class="faq-item"><div class="faq-q">Q：担心同一句话刷屏？</div><div class="faq-a">在「设置」里调「同一会话回复冷却」，默认 1.2 秒，同一个群在这段时间内只回一次。</div></div>
-            <div class="faq-item"><div class="faq-q">Q：想换一个微信号当机器人？</div><div class="faq-a">先「停止」机器人，在「登录」页点「退出登录」，再重新获取二维码扫码即可。</div></div>
-            <div class="faq-item"><div class="faq-q">Q：规则和数据存在哪里？</div><div class="faq-a">存在本机数据目录（「设置」页底部可以看到路径），规则在 rules.json，设置项在 settings.json，不会上传到任何服务器。</div></div>
-            <div class="faq-item"><div class="faq-q">Q：折叠消息（合并转发）怎么用？</div><div class="faq-a">① 私聊机器人，把手机里做好的合并转发卡片发给它；② 机器人收到后，<b>引用</b>这张卡片并发送 <code>存%资料</code>，它会回复「已保存素材」；③ 在「固定回复」里加一条规则：关键词「资料」、类型「合并转发」、素材名称「资料」；④ 群里有人发「资料」，机器人就把这张卡片原样转到群里。想换内容就重新发一张卡片再 <code>存%资料</code> 覆盖；不想要了在「固定回复」页底部点「删除」或私聊发 <code>删%资料</code>。注意：只能用「引用」的方式，分隔符是 %，名称不能带空格；只有第一个存素材的人（管理员）的指令有效。</div></div>
-            <div class="faq-item"><div class="faq-q">Q：为什么机器人说我引用的不是聊天记录卡片？</div><div class="faq-a">「存%名称」必须引用一条<b>聊天记录卡片</b>（微信里合并转发出来的那种折叠消息），普通文字、图片、链接不行；如果卡片刚发过去还没同步好，等几秒再引用它发一次。机器人只转发自己这个微信号本地收到的卡片，所以要先私聊发给它。</div></div>
-            <div class="faq-item"><div class="faq-q">Q：点右上角 × 关闭窗口后，机器人还在回复吗？怎么真正退出？</div><div class="faq-a">v0.8.0 起点窗口右上角的 ✕ <b>不会退出程序</b>，而是把窗口隐藏到电脑右下角的<b>系统托盘</b>里，机器人、定时发送任务都会继续在后台运行。想重新打开界面：<b>左键单击</b>托盘里的 wxbot 图标，或右键 →「显示主界面」。想真正退出：<b>右键</b>托盘里的 wxbot 图标 →「退出 wxbot」。</div></div>
-            <div class="faq-item"><div class="faq-q">Q：机器人在群里不说话了？</div><div class="faq-a">除了原有的检查项，v0.7.0 起还要看两处：①「群聊」页里这个群有没有<b>打开开关</b>（新群默认是关闭的，点「刷新群列表」后打开）；②如果用到了天气、签到等，确认「内置玩法」页对应开关已打开。</div></div>
-            <div class="faq-item"><div class="faq-q">Q：只想让机器人在 A 群回复，B 群不要说话？</div><div class="faq-a">打开「群聊」页 → 刷新群列表 → 只把 A 群的开关打开、B 群保持关闭。如果想更细：在「固定回复 / 接口回复」的规则里勾选「适用群聊」只选 A 群，这条规则就只在 A 群生效。</div></div>
-            <div class="faq-item"><div class="faq-q">Q：内置玩法的接口收费吗？需要申请 Key 吗？</div><div class="faq-a">不需要。天气默认用 Open-Meteo + OpenStreetMap Photon（免 Key，查不到的城市会自动换备用城市库；想要国内更准可以在「设置 → 天气数据源」填和风天气的 API Host + API Key，免费额度足够日常使用）、一言用 hitokoto.cn、猫猫图用 thecatapi.com、狗狗图用 dog.ceo，都是公开免费接口；签到、运势、夸夸、答案之书、帮我选、冷笑话的数据直接内置在软件里，不联网也能用。</div></div>
-            <div class="faq-item"><div class="faq-q">Q：找不到「语音」「视频」回复了？</div><div class="faq-a">v0.4.0 起已移除语音和视频回复（它们依赖体积很大的 FFmpeg，不是高频功能）。现在支持文本、图片（多条）、链接卡片、微信名片，以及接口返回以上类型。</div></div>
-          </div>
+          <div class="test-result hidden" id="ai-test-result"></div>
         </div>
       </section>
 
-      <!-- ④¾ 定时发送 -->
+      <!-- ⑦ 定时发送 -->
       <section class="page hidden" id="page-schedules">
         <div class="card">
           <div class="card-head">
-            <h2>定时发送</h2>
-            <span class="muted" id="schedule-count"></span>
+            <div>
+              <h2>定时发送</h2>
+              <p class="sub-desc">支持一次性与每日 / 工作日 / 每周循环（需保持机器人运行）。</p>
+            </div>
+            <div class="row">
+              <button class="btn primary small" id="btn-new-schedule">＋ 新建定时消息</button>
+              <button class="btn ghost small hidden" id="btn-clear-done-schedules">清理已处理</button>
+              <span class="muted" id="schedule-count"></span>
+            </div>
           </div>
-          <p class="desc">在「任务表」「固定回复」「接口回复」「已保存的素材」里点 <b>⏰ 定时</b>，选好<b>日期、时间</b>和要发送的群，到点机器人自动发出去。一次性定时；需要机器人处于「运行中」且电脑开着并联网，错过时间太久的任务不会补发。</p>
           <p class="hint" id="schedules-hint"></p>
-          <div id="schedules-empty" class="empty hidden">还没有定时任务：去任意一条保存好的消息旁边点「⏰ 定时」就能设置日期和时间。</div>
+          <div id="schedules-empty" class="empty hidden">暂无定时任务，可点右上角「＋ 新建定时消息」或在规则旁点「⏰」。</div>
           <ul id="schedule-list" class="rule-list"></ul>
         </div>
       </section>
 
-      <!-- ⑥ 设置 -->
+      <!-- ⑧ 帮助（精简速查） -->
+      <section class="page hidden" id="page-tutorial">
+        <div class="card">
+          <div class="card-head">
+            <h2>快速上手</h2>
+            <span class="pill green" id="tut-ver"><i></i>v0.10.0</span>
+          </div>
+          <div class="tut-steps">
+            <div class="tut-step"><div class="tut-num">1</div><div><b>扫码登录</b><span>在「控制台」获取二维码并扫码确认。</span></div></div>
+            <div class="tut-step"><div class="tut-num">2</div><div><b>启用群聊</b><span>在「群聊」刷新列表并打开目标群开关（新群默认静默）。</span></div></div>
+            <div class="tut-step"><div class="tut-num">3</div><div><b>配置回复</b><span>开启「任务表 / 内置玩法」，或在「固定 / 接口回复」添加规则。</span></div></div>
+            <div class="tut-step"><div class="tut-num">4</div><div><b>后台托盘</b><span>关闭窗口会缩到系统托盘继续运行；右键托盘图标「退出 wxbot」才真正关闭。</span></div></div>
+          </div>
+        </div>
+
+        <div class="card">
+          <div class="card-head"><h2>回复类型 &amp; 占位符</h2></div>
+          <div class="table-wrap tut-table-wrap">
+            <table class="task-table tut-table">
+              <thead><tr><th>类型</th><th>说明</th></tr></thead>
+              <tbody>
+                <tr><td><span class="type-chip text">文本</span></td><td>支持多行文本与占位符：<code>{keyword}</code> <code>{text}</code> <code>{sender_name}</code> <code>{sender}</code> <code>{group}</code></td></tr>
+                <tr><td><span class="type-chip image">图片</span></td><td>每行一个本机路径或 http(s) 图片链接，按顺序发送（建议单次 ≤ 10 张）</td></tr>
+                <tr><td><span class="type-chip link">链接</span></td><td>填写链接地址和标题，描述与封面图可选</td></tr>
+                <tr><td><span class="type-chip card">名片</span></td><td>填 <code>self</code> 发机器人名片，或填 <code>wxid_xxx</code> / <code>gh_xxx</code></td></tr>
+                <tr><td><span class="type-chip forward">合并转发</span></td><td>私聊机器人 → 发送聊天记录卡片 → <b>引用</b>该卡片发送 <code>存%名称</code>（删除发 <code>删%名称</code>）</td></tr>
+              </tbody>
+            </table>
+          </div>
+        </div>
+
+        <div class="card">
+          <div class="card-head"><h2>常见排查</h2></div>
+          <div class="faq">
+            <div class="faq-item"><div class="faq-q">群里发消息没反应？</div><div class="faq-a">依次检查：① 机器人是否处于「运行中」；②「群聊」页该群开关是否已打开；③ 规则的「适用群聊」是否限定了其他群；④ 查看控制台「运行日志」是否有报错。</div></div>
+            <div class="faq-item"><div class="faq-q">私聊测试不回复？</div><div class="faq-a">请在「设置」关闭「只回复群聊」（<code>存%名称</code> / <code>删%名称</code> 指令不受此限制）。</div></div>
+            <div class="faq-item"><div class="faq-q">天气怎么查未来几天？</div><div class="faq-a">发送 <code>晋江天气</code>、<code>明天泉州天气</code>、<code>周六厦门天气</code>、<code>12月28日福州天气</code>（最多未来 15 天）。</div></div>
+            <div class="faq-item"><div class="faq-q">内置玩法与自定义规则冲突？</div><div class="faq-a">优先级：内置玩法 → 任务表 → 自定义固定/接口回复 → AI 对话。如需接管某关键词，关闭对应内置玩法开关即可。</div></div>
+            <div class="faq-item"><div class="faq-q">新功能速览</div><div class="faq-a">支持 OpenAI/DeepSeek 等 AI 对话、每日/工作日/每周循环定时、入群欢迎语、黑名单防刷屏、规则导入导出与模拟测试、热搜/摸鱼日历/中英互译。</div></div>
+          </div>
+        </div>
+      </section>
+
+      <!-- ⑨ 设置 -->
       <section class="page hidden" id="page-settings">
         <div class="card">
-          <div class="card-head"><h2>机器人设置</h2></div>
+          <div class="card-head"><h2>常规与防刷屏</h2></div>
           <div class="setting-row">
             <div>
-              <div class="setting-name">同一会话回复冷却（秒）</div>
-              <div class="setting-desc">两次自动回复之间的最短间隔，避免刷屏；填 0 表示不限制</div>
+              <div class="setting-name">回复冷却时间（秒）</div>
+              <div class="setting-desc">同一会话两次自动回复的最小间隔，0 为不限制</div>
             </div>
             <input id="set-cooldown" class="num" type="number" min="0" max="60" step="0.1" />
           </div>
           <div class="setting-row">
             <div>
               <div class="setting-name">只回复群聊</div>
-              <div class="setting-desc">开启后只回复群消息；关闭后私聊消息命中关键词也会自动回复</div>
+              <div class="setting-desc">关闭后私聊命中规则也会自动回复</div>
             </div>
             <label class="switch"><input type="checkbox" id="set-group-only" /><span class="slider"></span></label>
           </div>
-          <div class="row">
-            <button class="btn teal" id="btn-save-settings">保存设置</button>
+          <div class="setting-col">
+            <div class="setting-name">忽略名单（黑名单）</div>
+            <div class="setting-desc">逗号或换行分隔 wxid / 昵称，忽略这些成员的消息（防其他机器人互怼）</div>
+            <textarea id="set-blocked-senders" rows="2" placeholder="例如：wxid_bot123&#10;广告号昵称"></textarea>
+          </div>
+          <div class="row" style="margin-top:8px;">
+            <button class="btn primary small" id="btn-save-settings">保存设置</button>
             <span class="hint ok" id="settings-hint"></span>
+          </div>
+        </div>
+
+        <div class="card">
+          <div class="card-head">
+            <h2>新人入群欢迎语</h2>
+            <label class="switch"><input type="checkbox" id="set-welcome-enabled" /><span class="slider"></span></label>
+          </div>
+          <div class="setting-col">
+            <div class="setting-desc">支持占位符 <code>{newcomer}</code> 新成员昵称、<code>{group}</code> 群 ID</div>
+            <textarea id="set-welcome-text" rows="2" placeholder="欢迎 {newcomer} 加入本群！发送「帮助」查看机器人功能 🎉"></textarea>
+          </div>
+          <div class="field" style="margin-top:8px;">
+            <label>适用群聊（不选 = 所有已启用群）</label>
+            <div class="group-picker" id="welcome-groups"></div>
+          </div>
+          <div class="row" style="margin-top:10px;">
+            <button class="btn primary small" id="btn-save-welcome">保存欢迎语</button>
           </div>
         </div>
 
@@ -545,37 +667,37 @@
           <div class="card-head"><h2>天气数据源</h2></div>
           <div class="setting-row">
             <div>
-              <div class="setting-name">天气接口</div>
-              <div class="setting-desc">「自动」= 填了和风 API Host + Key 就用和风天气，否则用 Open-Meteo（免费免 Key）。和风天气国内更准，支持县级市（晋江、石狮等）和未来 15 天预报</div>
+              <div class="setting-name">数据来源</div>
+              <div class="setting-desc">「自动」优先使用已配置的和风天气，否则使用免费 Open-Meteo</div>
             </div>
             <select id="set-weather-source" class="source-select">
-              <option value="auto">自动（有和风就用和风）</option>
+              <option value="auto">自动</option>
               <option value="qweather">和风天气 QWeather</option>
-              <option value="open-meteo">Open-Meteo（免费备用）</option>
+              <option value="open-meteo">Open-Meteo（免 Key）</option>
             </select>
           </div>
           <div class="setting-row">
             <div>
               <div class="setting-name">和风 API Host</div>
-              <div class="setting-desc">和风控制台 → 设置 → API Host（形如 <code>abc123xyz.re.qweatherapi.com</code>，不是 devapi.qweather.com）</div>
+              <div class="setting-desc">控制台 → 设置里的专属 Host（如 <code>xxx.re.qweatherapi.com</code>）</div>
             </div>
             <input id="set-qweather-host" class="w-host" type="text" placeholder="abc123.re.qweatherapi.com" autocomplete="off" spellcheck="false" />
           </div>
           <div class="setting-row">
             <div>
               <div class="setting-name">和风 API Key</div>
-              <div class="setting-desc">和风控制台 → 项目管理 → 凭据里的 API KEY（只存在本机 settings.json，不会上传）</div>
+              <div class="setting-desc">仅保存在本地 settings.json</div>
             </div>
-            <input id="set-qweather-key" class="w-host" type="password" placeholder="未填写则用 Open-Meteo" autocomplete="off" spellcheck="false" />
+            <input id="set-qweather-key" class="w-host" type="password" placeholder="未填写则走 Open-Meteo" autocomplete="off" spellcheck="false" />
           </div>
           <div class="setting-row">
             <div>
-              <div class="setting-name">测试天气查询</div>
-              <div class="setting-desc">先点上面「保存设置」，再填城市点测试；留空城市 = 按机器人电脑 IP 定位。也可以发给机器人：「晋江天气」「明天泉州天气」「12月28日泉州天气」</div>
+              <div class="setting-name">测试查询</div>
+              <div class="setting-desc">先保存设置再测试（留空按本机 IP 定位）</div>
             </div>
             <div class="row">
-              <input id="weather-test-city" class="w-test" type="text" placeholder="晋江（留空=IP 定位）" autocomplete="off" spellcheck="false" />
-              <button class="btn yellow small" id="btn-test-weather">测试</button>
+              <input id="weather-test-city" class="w-test" type="text" placeholder="城市名（如：晋江）" autocomplete="off" spellcheck="false" />
+              <button class="btn secondary small" id="btn-test-weather">测试</button>
             </div>
           </div>
           <p class="hint" id="weather-test-hint"></p>
@@ -584,7 +706,7 @@
         <div class="card">
           <div class="card-head"><h2>关于</h2></div>
           <div class="kv"><span>版本</span><b id="about-version">-</b></div>
-          <div class="kv"><span>后台服务地址</span><b id="about-daemon">-</b></div>
+          <div class="kv"><span>后台服务</span><b id="about-daemon">-</b></div>
           <div class="kv"><span>数据目录</span><b id="about-data">-</b></div>
         </div>
       </section>
@@ -595,31 +717,52 @@
   <div class="modal hidden" id="schedule-modal">
     <div class="modal-box card">
       <div class="card-head">
-        <h2>⏰ 定时发送</h2>
-        <button class="btn white small" id="schedule-close">关闭</button>
+        <h2 id="schedule-modal-title">⏰ 定时发送</h2>
+        <button class="btn ghost small" id="schedule-close">✕</button>
       </div>
       <p class="desc" id="schedule-target-desc"></p>
-      <div class="row">
-        <div class="field grow2">
-          <label for="schedule-date">发送日期</label>
+      <div class="field hidden" id="schedule-text-wrap">
+        <label for="schedule-text-input">消息内容</label>
+        <textarea id="schedule-text-input" rows="3" placeholder="输入要定时发送的消息内容…"></textarea>
+      </div>
+      <div class="quick-times">
+        <span class="ph-label">快捷：</span>
+        <button type="button" class="ph-chip" data-mins="10">10 分钟后</button>
+        <button type="button" class="ph-chip" data-mins="60">1 小时后</button>
+        <button type="button" class="ph-chip" data-preset="morning9">明早 09:00</button>
+      </div>
+      <div class="modal-inline-row">
+        <div class="field">
+          <label for="schedule-date">日期</label>
           <input type="date" id="schedule-date" />
         </div>
-        <div class="field grow2">
-          <label for="schedule-time">发送时间</label>
+        <div class="field">
+          <label for="schedule-time">时间</label>
           <input type="time" id="schedule-time" step="60" />
         </div>
       </div>
       <div class="field">
-        <label>发到哪些群（不选 = 所有已启用的群）</label>
+        <label for="schedule-repeat">重复周期</label>
+        <select id="schedule-repeat">
+          <option value="none">不重复（一次性）</option>
+          <option value="daily">每天</option>
+          <option value="weekdays">工作日（周一至周五）</option>
+          <option value="weekly">每周</option>
+        </select>
+      </div>
+      <div class="field">
+        <label>目标群聊（不选 = 所有已启用群）</label>
         <div class="group-picker" id="schedule-groups"></div>
       </div>
       <p class="hint" id="schedule-hint"></p>
       <div class="row" style="justify-content: flex-end;">
-        <button class="btn white small" id="schedule-cancel">取消</button>
-        <button class="btn teal small" id="schedule-save">✓ 保存定时</button>
+        <button class="btn ghost small" id="schedule-cancel">取消</button>
+        <button class="btn primary small" id="schedule-save">保存定时</button>
       </div>
     </div>
   </div>
+
+  <div class="toast-wrap" id="toast-wrap"></div>
 
   <script src="app.js"></script>
 </body>

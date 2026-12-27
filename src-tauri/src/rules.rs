@@ -32,6 +32,10 @@ fn default_reply_type() -> String {
     "text".to_string()
 }
 
+fn default_chance() -> u8 {
+    100
+}
+
 static ID_SEQ: AtomicU64 = AtomicU64::new(1);
 
 fn unix_millis() -> u128 {
@@ -154,13 +158,20 @@ pub struct Rule {
     /// 内置任务的展示名（如「群规」「官网」），普通规则为空
     #[serde(default)]
     pub title: String,
+    /// 单条规则冷却时间（秒，0 表示不额外限制）
+    #[serde(rename = "cooldownSecs", alias = "cooldown_secs", default)]
+    pub cooldown_secs: u64,
+    /// 触发概率（1~100，默认 100 表示必触发）
+    #[serde(rename = "replyChance", alias = "reply_chance", default = "default_chance")]
+    pub reply_chance: u8,
 }
 
-/// 模板渲染上下文：一次消息命中的关键词、完整文本、发送者、会话 ID（群 ID）。
+/// 模板渲染上下文：一次消息命中的关键词、完整文本、发送者、发送者昵称、会话 ID（群 ID）。
 pub struct RenderCtx<'a> {
     pub keyword: &'a str,
     pub text: &'a str,
     pub sender: &'a str,
+    pub sender_name: &'a str,
     pub group: &'a str,
 }
 
@@ -169,6 +180,7 @@ pub fn render_template(template: &str, ctx: &RenderCtx) -> String {
     template
         .replace("{keyword}", ctx.keyword)
         .replace("{text}", ctx.text)
+        .replace("{sender_name}", ctx.sender_name)
         .replace("{sender}", ctx.sender)
         .replace("{group}", ctx.group)
 }
@@ -232,6 +244,12 @@ impl Rule {
             other => return Err(format!("第 {} 条规则：不支持的匹配方式「{}」", index + 1, other)),
         }
         self.title = self.title.trim().to_string();
+        self.cooldown_secs = self.cooldown_secs.min(86_400);
+        if self.reply_chance == 0 {
+            self.reply_chance = 100;
+        } else {
+            self.reply_chance = self.reply_chance.min(100);
+        }
 
         if self.action == "static" {
             self.reply_type = self.reply_type.trim().to_lowercase();
@@ -487,6 +505,8 @@ mod tests {
             api: ApiConfig::default(),
             builtin: false,
             title: String::new(),
+            cooldown_secs: 0,
+            reply_chance: 100,
         }
     }
 
@@ -557,14 +577,15 @@ mod tests {
 
     #[test]
     fn render_placeholders() {
-        let r = rule("contains", &["天气"], "hi {sender} 查的是 {keyword}，原话：{text}");
+        let r = rule("contains", &["天气"], "hi {sender_name}({sender}) 查的是 {keyword}，原话：{text}");
         let ctx = RenderCtx {
             keyword: "天气",
             text: "今天天气",
             sender: "wxid_x",
+            sender_name: "小明",
             group: "123@chatroom",
         };
-        assert_eq!(render_template(&r.reply, &ctx), "hi wxid_x 查的是 天气，原话：今天天气");
+        assert_eq!(render_template(&r.reply, &ctx), "hi 小明(wxid_x) 查的是 天气，原话：今天天气");
     }
 
     #[test]

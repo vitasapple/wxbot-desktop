@@ -131,6 +131,36 @@ const CATALOG: &[Meta] = &[
         example: "冷笑话",
         online: false,
     },
+    Meta {
+        id: "hot",
+        name: "每日热搜",
+        emoji: "🔥",
+        category: "tool",
+        desc: "拉取实时热搜榜单前 10 条，随时了解热点。",
+        keywords: &["热搜", "今日热搜", "每日热搜"],
+        example: "热搜",
+        online: true,
+    },
+    Meta {
+        id: "moyu",
+        name: "摸鱼人日历",
+        emoji: "🐟",
+        category: "fun",
+        desc: "计算距离周末与下一个节假日的倒计时（纯本地计算）。",
+        keywords: &["摸鱼", "摸鱼日历", "摸鱼人日历"],
+        example: "摸鱼日历",
+        online: false,
+    },
+    Meta {
+        id: "translate",
+        name: "中英互译",
+        emoji: "🌐",
+        category: "tool",
+        desc: "自动识别中英文并互译，支持「翻译 内容」「中译英」「英译中」。",
+        keywords: &["翻译", "中译英", "英译中"],
+        example: "翻译 good morning",
+        online: true,
+    },
 ];
 
 #[derive(Serialize, Clone, Debug)]
@@ -292,6 +322,9 @@ pub enum FeatureRequest {
     Choose(Vec<String>),
     Eat,
     Joke,
+    Hot,
+    Moyu,
+    Translate { query: String, langpair: String },
 }
 
 pub struct FeatureHit {
@@ -361,6 +394,17 @@ pub fn match_feature(store: &FeatureStore, text: &str) -> Option<FeatureHit> {
     }
     if store.is_on("dog") && ["狗狗", "来只狗", "撸狗", "狗狗图", "随机狗狗", "来张狗狗图"].contains(&t) {
         return hit("dog", "随机狗狗图", FeatureRequest::Dog);
+    }
+    if store.is_on("hot") && ["热搜", "今日热搜", "每日热搜", "百度热搜", "微博热搜", "热榜"].contains(&t) {
+        return hit("hot", "每日热搜", FeatureRequest::Hot);
+    }
+    if store.is_on("moyu") && ["摸鱼", "摸鱼日历", "摸鱼人日历"].contains(&t) {
+        return hit("moyu", "摸鱼人日历", FeatureRequest::Moyu);
+    }
+    if store.is_on("translate") {
+        if let Some((query, langpair)) = parse_translate(t) {
+            return hit("translate", "中英互译", FeatureRequest::Translate { query, langpair });
+        }
     }
     None
 }
@@ -842,6 +886,11 @@ pub async fn execute(
         FeatureRequest::Choose(opts) => run_choose(opts),
         FeatureRequest::Eat => run_eat(),
         FeatureRequest::Joke => run_joke(),
+        FeatureRequest::Hot => run_hot(&daemon.http).await,
+        FeatureRequest::Moyu => FeatureAction::Text(moyu_text_at(now_unix())),
+        FeatureRequest::Translate { query, langpair } => {
+            run_translate(&daemon.http, &query, &langpair).await
+        }
     };
     FeatureReply { id, title, action }
 }
@@ -1619,7 +1668,7 @@ fn short_name(sender: &str) -> String {
     }
 }
 
-async fn sender_name(app: &AppHandle, daemon: &Daemon, account: &str, sender: &str) -> String {
+pub(crate) async fn sender_name(app: &AppHandle, daemon: &Daemon, account: &str, sender: &str) -> String {
     if sender.is_empty() {
         return "群友".to_string();
     }
@@ -2028,6 +2077,197 @@ fn run_joke() -> FeatureAction {
     FeatureAction::Text(format!("🧊 {j}\n—— 笑一个吧，群友～"))
 }
 
+// 每日热搜 ------------------------------------------------------------
+
+pub fn parse_baidu_hot(v: &Value) -> Vec<String> {
+    let mut items = Vec::new();
+    if let Some(arr) = v.pointer("/data/cards/0/content/0/content").and_then(|x| x.as_array()) {
+        for entry in arr {
+            if let Some(word) = entry.get("word").and_then(|x| x.as_str()) {
+                let w = word.trim();
+                if !w.is_empty() {
+                    items.push(w.to_string());
+                }
+            }
+            if items.len() >= 10 {
+                break;
+            }
+        }
+    }
+    items
+}
+
+pub fn parse_toutiao_hot(v: &Value) -> Vec<String> {
+    let mut items = Vec::new();
+    if let Some(arr) = v.get("data").and_then(|x| x.as_array()) {
+        for entry in arr {
+            if let Some(title) = entry.get("Title").and_then(|x| x.as_str()) {
+                let t = title.trim();
+                if !t.is_empty() {
+                    items.push(t.to_string());
+                }
+            }
+            if items.len() >= 10 {
+                break;
+            }
+        }
+    }
+    items
+}
+
+async fn run_hot(http: &reqwest::Client) -> FeatureAction {
+    let mut source = "百度热搜";
+    let mut list = match fetch_json(http, "https://top.baidu.com/api/board?platform=wise&tab=realtime").await {
+        Ok(v) => parse_baidu_hot(&v),
+        Err(_) => Vec::new(),
+    };
+    if list.is_empty() {
+        source = "头条热榜";
+        if let Ok(v) = fetch_json(http, "https://www.toutiao.com/hot-event/hot-board/?origin=toutiao_pc").await {
+            list = parse_toutiao_hot(&v);
+        }
+    }
+    if list.is_empty() {
+        return FeatureAction::Text("热搜接口暂时不可用，稍后再试～".to_string());
+    }
+    let (_d, date) = beijing_day_date(now_unix());
+    let mut out = format!("🔥 今日热搜 TOP{}（{date} · {source}）\n", list.len());
+    for (i, title) in list.iter().enumerate() {
+        out.push_str(&format!("{}. {title}\n", i + 1));
+    }
+    FeatureAction::Text(out.trim_end().to_string())
+}
+
+// 摸鱼人日历 ----------------------------------------------------------
+
+const MOYU_QUOTES: &[&str] = &[
+    "工作再累，一定不要忘记摸鱼哦！",
+    "有事没事起身去茶水间、去厕所、去廊道走走，别老在工位上坐着。",
+    "上班是帮老板赚钱，摸鱼才是赚老板的钱！",
+    "喝杯水，伸个懒腰，距离下班又近了一分钟。",
+    "保持好心情，摸鱼也要摸得从容优雅～",
+];
+
+pub fn moyu_text_at(unix_secs: u64) -> String {
+    let (today_u, date) = beijing_day_date(unix_secs);
+    let today = today_u as i64;
+    let (year, _m, _d) = civil_from_days(today);
+    let wd = (today + 3).rem_euclid(7); // 0=周一 .. 6=周日
+    let wd_name = match wd {
+        0 => "周一",
+        1 => "周二",
+        2 => "周三",
+        3 => "周四",
+        4 => "周五",
+        5 => "周六",
+        _ => "周日",
+    };
+    let weekend_line = if wd >= 5 {
+        "🎉 今天就是周末啦，好好休息！".to_string()
+    } else {
+        format!("🛋️ 距离周末还有：{} 天", 5 - wd)
+    };
+
+    // 常见节假日（公历固定 + 2026/2027 春节/清明/端午/中秋）
+    let holidays: Vec<(&str, i64)> = vec![
+        ("元旦", days_from_civil(year, 1, 1)),
+        ("元旦", days_from_civil(year + 1, 1, 1)),
+        ("春节", days_from_civil(2026, 2, 17)),
+        ("清明节", days_from_civil(2026, 4, 5)),
+        ("劳动节", days_from_civil(year, 5, 1)),
+        ("劳动节", days_from_civil(year + 1, 5, 1)),
+        ("端午节", days_from_civil(2026, 6, 19)),
+        ("中秋节", days_from_civil(2026, 9, 25)),
+        ("国庆节", days_from_civil(year, 10, 1)),
+        ("国庆节", days_from_civil(year + 1, 10, 1)),
+        ("春节", days_from_civil(2027, 2, 6)),
+        ("清明节", days_from_civil(2027, 4, 5)),
+        ("端午节", days_from_civil(2027, 6, 9)),
+        ("中秋节", days_from_civil(2027, 9, 15)),
+    ];
+    let mut upcoming: Vec<(&str, i64)> = holidays
+        .into_iter()
+        .filter_map(|(name, d)| {
+            let diff = d - today;
+            if diff >= 0 { Some((name, diff)) } else { None }
+        })
+        .collect();
+    upcoming.sort_by_key(|x| x.1);
+    let mut seen_names: std::collections::HashSet<&str> = std::collections::HashSet::new();
+    upcoming.retain(|x| seen_names.insert(x.0));
+
+    let mut hol_lines = Vec::new();
+    for (name, diff) in upcoming.into_iter().take(4) {
+        if diff == 0 {
+            hol_lines.push(format!("🎊 今天就是{name}！"));
+        } else {
+            hol_lines.push(format!("📅 距离{name}还有：{diff} 天"));
+        }
+    }
+
+    let quote = MOYU_QUOTES[(today as usize) % MOYU_QUOTES.len()];
+    format!(
+        "🐟 摸鱼人日历（{year}-{date} {wd_name}）\n{quote}\n{weekend_line}\n{}",
+        hol_lines.join("\n")
+    )
+}
+
+// 中英互译 ------------------------------------------------------------
+
+pub fn parse_translate(text: &str) -> Option<(String, String)> {
+    let t = text.trim();
+    for (prefix, fixed_pair) in [
+        ("中译英", Some("zh-CN|en")),
+        ("英译中", Some("en|zh-CN")),
+        ("翻译", None),
+    ] {
+        if let Some(rest) = t.strip_prefix(prefix) {
+            let q = rest
+                .trim_start_matches(|c: char| c.is_whitespace() || matches!(c, '：' | ':' | '，' | ','))
+                .trim();
+            if q.is_empty() {
+                return Some((String::new(), String::new()));
+            }
+            let pair = if let Some(p) = fixed_pair {
+                p.to_string()
+            } else {
+                let has_cjk = q.chars().any(|c| ('\u{4e00}'..='\u{9fff}').contains(&c));
+                if has_cjk {
+                    "zh-CN|en".to_string()
+                } else {
+                    "en|zh-CN".to_string()
+                }
+            };
+            return Some((q.chars().take(300).collect(), pair));
+        }
+    }
+    None
+}
+
+async fn run_translate(http: &reqwest::Client, query: &str, langpair: &str) -> FeatureAction {
+    if query.trim().is_empty() {
+        return FeatureAction::Text("🌐 用法：翻译 要翻译的内容（支持中英互译）\n例如：翻译 good morning 或 翻译 今天天气真好".to_string());
+    }
+    let url = format!(
+        "https://api.mymemory.translated.net/get?q={}&langpair={}",
+        enc(query),
+        enc(langpair)
+    );
+    let v = match fetch_json(http, &url).await {
+        Ok(v) => v,
+        Err(e) => return FeatureAction::Text(format!("翻译接口开小差了（{e}），稍后再试～")),
+    };
+    let translated = v
+        .pointer("/responseData/translatedText")
+        .and_then(|x| x.as_str())
+        .map(|s| s.trim().to_string())
+        .unwrap_or_default();
+    if translated.is_empty() {
+        return FeatureAction::Text("没拿到翻译结果，换句话试试～".to_string());
+    }
+    FeatureAction::Text(format!("🌐 翻译结果\n原文：{query}\n译文：{translated}"))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -2344,5 +2584,37 @@ mod tests {
         assert!(changed);
         assert!(msg.contains("连续签到 1 天"));
         assert!(msg.contains("累计 3 天"));
+    }
+
+    #[test]
+    fn hot_moyu_and_translate_parsers() {
+        let baidu = json!({
+            "data": {"cards": [{"content": [{"content": [
+                {"word": "热点一"},
+                {"word": "热点二"}
+            ]}]}]}
+        });
+        assert_eq!(parse_baidu_hot(&baidu), vec!["热点一", "热点二"]);
+
+        let toutiao = json!({"data": [{"Title": "头条一"}, {"Title": "头条二"}]});
+        assert_eq!(parse_toutiao_hot(&toutiao), vec!["头条一", "头条二"]);
+
+        let moyu = moyu_text_at(1798214400u64); // 2026-12-26 周六
+        assert!(moyu.contains("摸鱼人日历"));
+        assert!(moyu.contains("周末"));
+
+        assert_eq!(
+            parse_translate("翻译 hello world"),
+            Some(("hello world".to_string(), "en|zh-CN".to_string()))
+        );
+        assert_eq!(
+            parse_translate("翻译：你好世界"),
+            Some(("你好世界".to_string(), "zh-CN|en".to_string()))
+        );
+        assert_eq!(
+            parse_translate("中译英 早上好"),
+            Some(("早上好".to_string(), "zh-CN|en".to_string()))
+        );
+        assert_eq!(parse_translate("今天天气"), None);
     }
 }

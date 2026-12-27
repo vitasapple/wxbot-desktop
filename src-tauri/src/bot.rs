@@ -2,14 +2,15 @@
 //! 拉取消息 → 匹配规则 → 生成回复（文本 / 图片（可多条）/ 链接 / 名片 / 合并转发）→ 调用 daemon 发送。
 
 use std::path::Path;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::Arc;
-use std::time::{Duration, Instant};
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use futures_util::StreamExt;
 use serde_json::{json, Value};
 use tauri::{AppHandle, Emitter, Manager};
 
+use crate::ai;
 use crate::daemon::{enc, Daemon};
 use crate::features;
 use crate::materials::{now_secs, Material, MaterialStore};
@@ -208,7 +209,7 @@ pub enum Outgoing {
 }
 
 /// 固定回复规则 → 实际要发的内容（渲染占位符）。
-fn plan_static(rule: &Rule, ctx: &RenderCtx<'_>) -> Option<Outgoing> {
+pub(crate) fn plan_static(rule: &Rule, ctx: &RenderCtx<'_>) -> Option<Outgoing> {
     let rt = rule.reply_type.trim();
     let rt = if rt.is_empty() { "text" } else { rt };
     match rt {
@@ -395,7 +396,7 @@ fn outgoing_from_value(v: &Value) -> Option<Outgoing> {
 }
 
 /// 日志里对一条回复的简短描述。
-fn brief_of(out: &Outgoing) -> String {
+pub(crate) fn brief_of(out: &Outgoing) -> String {
     match out {
         Outgoing::Text(t) => t.chars().take(60).collect(),
         Outgoing::Link { title, url, .. } => format!("链接「{title}」{url}"),
@@ -417,7 +418,65 @@ fn brief_of(out: &Outgoing) -> String {
 // 处理消息
 // ---------------------------------------------------------------------------
 
-/// 处理一条新入库的消息：过滤 → 匹配规则 → 生成回复（固定 / 调接口）→ 发送。
+static CHANCE_SEQ: AtomicU64 = AtomicU64::new(1);
+
+fn rand_percent() -> u8 {
+    let ns = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|d| d.as_nanos() as u64)
+        .unwrap_or(0);
+    let seq = CHANCE_SEQ.fetch_add(1, Ordering::Relaxed);
+    let mixed = ns ^ seq.wrapping_mul(0x9e37_79b9_7f4a_7c15);
+    ((mixed % 100) + 1) as u8
+}
+
+/// 从微信入群系统消息（type=10000）中解析新成员昵称。
+pub fn parse_group_join_names(body: &str) -> Option<String> {
+    let b = body.trim();
+    if b.is_empty() {
+        return None;
+    }
+    if let Some(prefix) = b.strip_suffix("加入了群聊") {
+        let head = prefix.trim();
+        let target = if let Some(pos) = head.rfind("邀请") {
+            head[pos + "邀请".len()..].trim()
+        } else if let Some(pos) = head.find("通过") {
+            head[..pos].trim()
+        } else {
+            head
+        };
+        let cleaned = target.replace(['"', '“', '”'], "").trim().to_string();
+        if !cleaned.is_empty() {
+            return Some(cleaned);
+        }
+    }
+    if let Some(prefix) = b.strip_suffix("joined the group chat") {
+        let head = prefix.trim();
+        let cleaned = head.replace(['"', '“', '”'], "").trim().to_string();
+        if !cleaned.is_empty() {
+            return Some(cleaned);
+        }
+    }
+    None
+}
+
+fn is_mentioned_to_bot(msg: &Value, body: &str, own_names: &[String]) -> bool {
+    if msg.get("isMentioned").and_then(|v| v.as_bool()) == Some(true) {
+        return true;
+    }
+    let trimmed = body.trim_start_matches(|c: char| c.is_whitespace());
+    if let Some(rest) = trimmed.strip_prefix('@') {
+        for own in own_names {
+            let own = own.trim();
+            if !own.is_empty() && rest.starts_with(own) {
+                return true;
+            }
+        }
+    }
+    false
+}
+
+/// 处理一条新入库的消息：过滤 → 匹配规则 → 生成回复（固定 / 调接口 / AI）→ 发送。
 async fn process_message(app: &AppHandle, daemon: &Daemon, account: &str, mid: &str) {
     let msg = match daemon
         .get_json(&format!("/v1/accounts/{}/messages/{}", enc(account), enc(mid)))
@@ -429,32 +488,61 @@ async fn process_message(app: &AppHandle, daemon: &Daemon, account: &str, mid: &
             return;
         }
     };
+    let msg_type = msg.get("type").and_then(|v| v.as_i64()).unwrap_or(0);
+    let body = msg.get("body").and_then(|v| v.as_str()).unwrap_or("");
+    let thread = msg.get("threadId").and_then(|v| v.as_str()).unwrap_or("");
+    if thread.is_empty() {
+        return;
+    }
+    let is_group = thread.ends_with("@chatroom");
+
+    // 新人入群系统消息（type=10000）
+    if msg_type == 10000 && is_group {
+        let (settings, group_enabled) = {
+            let state = app.state::<AppState>();
+            let settings = state.settings.lock().unwrap().clone();
+            let group_enabled = state.groups.lock().unwrap().is_enabled(thread);
+            (settings, group_enabled)
+        };
+        if group_enabled
+            && settings.welcome_enabled
+            && (settings.welcome_groups.is_empty() || settings.welcome_groups.iter().any(|g| g == thread))
+        {
+            if let Some(newcomer) = parse_group_join_names(body) {
+                let text = settings
+                    .welcome_text
+                    .replace("{newcomer}", &newcomer)
+                    .replace("{group}", thread);
+                if !text.trim().is_empty() {
+                    let sends_path = format!("/v1/accounts/{}/sends", enc(account));
+                    let idem = format!("wxbot-welcome-{mid}");
+                    let payload = json!({ "threadId": thread, "text": text });
+                    match daemon.post_json(&sends_path, &payload, Some(idem.as_str())).await {
+                        Ok(_) => log(app, format!("新成员「{newcomer}」入群 → 已发送欢迎语")),
+                        Err(e) => log(app, format!("发送入群欢迎语失败：{e}")),
+                    }
+                }
+            }
+        }
+        return;
+    }
+
     // 只处理别人发来的消息
     if msg.get("direction").and_then(|v| v.as_str()) != Some("incoming") {
         return;
     }
     // 只处理文本消息（type=1）和引用回复（type=49 且 appMessageType=57）
-    let msg_type = msg.get("type").and_then(|v| v.as_i64()).unwrap_or(0);
     let app_type = msg.get("appMessageType").and_then(|v| v.as_i64()).unwrap_or(0);
     if !(msg_type == 1 || (msg_type == 49 && app_type == 57)) {
         return;
     }
-    let body = msg.get("body").and_then(|v| v.as_str()).unwrap_or("");
     let text = strip_leading_mentions(body);
     if text.is_empty() {
         return;
     }
-    let thread = msg.get("threadId").and_then(|v| v.as_str()).unwrap_or("");
-    if thread.is_empty() {
-        return;
-    }
     let sender = msg.get("senderId").and_then(|v| v.as_str()).unwrap_or("").to_string();
 
-    // 是否群聊：微信群 ID 以 @chatroom 结尾
-    let is_group = thread.ends_with("@chatroom");
-
     // 素材管理指令（仅私聊）：引用一张聊天记录卡片 + 发送「存%名称」保存；发送「删%名称」删除。
-    // 这是给管理员喂素材用的管理动作，不走关键词回复、不受「只回复群聊」和冷却限制。
     if !is_group {
         if let Some((op, alias)) = parse_material_command(&text) {
             handle_material_command(app, daemon, account, mid, &msg, thread, &sender, op, &alias).await;
@@ -462,18 +550,18 @@ async fn process_message(app: &AppHandle, daemon: &Daemon, account: &str, mid: &
         }
     }
 
-    // 设置 / 群开关 / 规则 / 内置玩法 快照（用大括号限定 state 的作用域，避免跨 await 持有）
-    let (settings, rules, group_enabled, features_store) = {
+    // 设置 / 群开关 / 规则 / 内置玩法 快照
+    let (settings, rules, group_enabled, features_store, own_names) = {
         let state = app.state::<AppState>();
         let settings = state.settings.lock().unwrap().clone();
         let rules = state.rules.lock().unwrap().clone();
         let features_store = state.features.lock().unwrap().clone();
         let group_enabled = state.groups.lock().unwrap().is_enabled(thread);
-        (settings, rules, group_enabled, features_store)
+        let own_names = state.bot.lock().unwrap().own_names.clone();
+        (settings, rules, group_enabled, features_store, own_names)
     };
 
     if is_group {
-        // 只有管理员在「群聊」页打开开关的群，机器人才会回复
         if !group_enabled {
             return;
         }
@@ -481,25 +569,70 @@ async fn process_message(app: &AppHandle, daemon: &Daemon, account: &str, mid: &
         return;
     }
 
-    // 关键词规则匹配（规则指定了适用群聊时，只在那些群生效）
-    let mut matched: Option<(Rule, String)> = None;
-    for rule in &rules {
-        if !rule.in_scope(thread) {
-            continue;
-        }
-        if let Some(keyword) = rule.matches(&text) {
-            matched = Some((rule.clone(), keyword));
-            break;
+    // 成员黑名单检查（匹配 wxid 或昵称）
+    if !settings.blocked_senders.is_empty() {
+        let need_name = settings
+            .blocked_senders
+            .iter()
+            .any(|b| !b.starts_with("wxid_") && !b.starts_with("gh_"));
+        let sname = if need_name {
+            features::sender_name(app, daemon, account, &sender).await
+        } else {
+            String::new()
+        };
+        if settings.is_sender_blocked(&sender, &sname) {
+            return;
         }
     }
-    // 内置玩法优先于关键词规则（每个玩法在「内置玩法」页有独立开关）
+
+    // 内置玩法优先于关键词规则
     let feature_hit = features::match_feature(&features_store, &text);
 
-    if matched.is_none() && feature_hit.is_none() {
+    // 关键词规则匹配（含适用群聊、规则独立冷却与随机触发率）
+    let mut matched: Option<(Rule, String)> = None;
+    if feature_hit.is_none() {
+        let now_inst = Instant::now();
+        for rule in &rules {
+            if !rule.in_scope(thread) {
+                continue;
+            }
+            if let Some(keyword) = rule.matches(&text) {
+                if rule.cooldown_secs > 0 {
+                    let state = app.state::<AppState>();
+                    let key = format!("{}:{}", rule.id, thread);
+                    let guard = state.rule_cooldowns.lock().unwrap();
+                    if let Some(prev) = guard.get(&key) {
+                        if now_inst.duration_since(*prev) < Duration::from_secs(rule.cooldown_secs) {
+                            continue;
+                        }
+                    }
+                }
+                if rule.reply_chance < 100 && rand_percent() > rule.reply_chance {
+                    continue;
+                }
+                matched = Some((rule.clone(), keyword));
+                break;
+            }
+        }
+    }
+
+    let mentioned_bot = is_mentioned_to_bot(&msg, body, &own_names);
+    let ai_reset = matched.is_none()
+        && feature_hit.is_none()
+        && settings.ai_enabled
+        && (settings.ai_groups.is_empty() || settings.ai_groups.iter().any(|g| g == thread))
+        && ai::is_reset_command(&text);
+    let ai_prompt = if matched.is_none() && feature_hit.is_none() && !ai_reset {
+        ai::match_trigger(&settings, thread, &text, mentioned_bot)
+    } else {
+        None
+    };
+
+    if matched.is_none() && feature_hit.is_none() && !ai_reset && ai_prompt.is_none() {
         return;
     }
 
-    // 同一个会话的回复冷却，避免刷屏
+    // 同一个会话的全局回复冷却，避免刷屏
     if settings.cooldown_ms > 0 {
         let state = app.state::<AppState>();
         let now = Instant::now();
@@ -510,7 +643,6 @@ async fn process_message(app: &AppHandle, daemon: &Daemon, account: &str, mid: &
             }
         }
         last.insert(thread.to_string(), now);
-        // 内存里最多记 500 个会话
         if last.len() > 500 {
             last.clear();
         }
@@ -556,14 +688,102 @@ async fn process_message(app: &AppHandle, daemon: &Daemon, account: &str, mid: &
         return;
     }
 
+    // AI 清空记忆指令
+    if ai_reset {
+        {
+            let state = app.state::<AppState>();
+            state.ai_history.lock().unwrap().remove(thread);
+        }
+        let outgoing = Outgoing::Text("🧹 已清空本会话的 AI 对话记忆。".to_string());
+        let materials = app.state::<AppState>().materials.lock().unwrap().clone();
+        if let Err(e) = send_outgoing(daemon, account, thread, mid, &outgoing, &materials).await {
+            log(app, format!("回复清空记忆失败：{e}"));
+        } else {
+            app.state::<AppState>().bot.lock().unwrap().handled += 1;
+            log(app, "已清空会话 AI 对话记忆");
+        }
+        return;
+    }
+
+    // AI 对话回复
+    if let Some(prompt) = ai_prompt {
+        let sname = features::sender_name(app, daemon, account, &sender).await;
+        let mut hist = {
+            let state = app.state::<AppState>();
+            let map = state.ai_history.lock().unwrap();
+            map.get(thread).cloned().unwrap_or_default()
+        };
+        let ai_res = ai::chat(&daemon.http, &settings, &mut hist, &sname, &prompt).await;
+        match ai_res {
+            Ok(reply_text) => {
+                {
+                    let state = app.state::<AppState>();
+                    let mut map = state.ai_history.lock().unwrap();
+                    if map.len() > 200 {
+                        map.clear();
+                    }
+                    map.insert(thread.to_string(), hist);
+                }
+                let outgoing = Outgoing::Text(reply_text);
+                let materials = app.state::<AppState>().materials.lock().unwrap().clone();
+                let res = send_outgoing(daemon, account, thread, mid, &outgoing, &materials).await;
+                let state = app.state::<AppState>();
+                match res {
+                    Ok(()) => {
+                        state.bot.lock().unwrap().handled += 1;
+                        log(app, format!("AI 对话已回复：{}", brief_of(&outgoing)));
+                    }
+                    Err(e) => {
+                        state.bot.lock().unwrap().last_error = e.clone();
+                        log(app, format!("AI 对话发送失败：{e}"));
+                    }
+                }
+            }
+            Err(e) => {
+                log(app, format!("AI 接口调用失败：{e}"));
+            }
+        }
+        return;
+    }
+
     let Some((rule, keyword)) = matched else {
         return;
+    };
+
+    if rule.cooldown_secs > 0 {
+        let state = app.state::<AppState>();
+        let mut guard = state.rule_cooldowns.lock().unwrap();
+        if guard.len() > 1000 {
+            guard.clear();
+        }
+        guard.insert(format!("{}:{}", rule.id, thread), Instant::now());
+    }
+
+    let uses_name = [
+        rule.reply.as_str(),
+        rule.media.source.as_str(),
+        rule.link.url.as_str(),
+        rule.link.title.as_str(),
+        rule.link.description.as_str(),
+        rule.link.thumbnail_url.as_str(),
+        rule.card.contact_id.as_str(),
+        rule.forward.alias.as_str(),
+        rule.api.url.as_str(),
+        rule.api.body.as_str(),
+    ]
+    .iter()
+    .any(|s| s.contains("{sender_name}"));
+    let resolved_name = if uses_name {
+        features::sender_name(app, daemon, account, &sender).await
+    } else {
+        String::new()
     };
 
     let ctx = RenderCtx {
         keyword: &keyword,
         text: &text,
         sender: &sender,
+        sender_name: &resolved_name,
         group: thread,
     };
 
@@ -1235,7 +1455,7 @@ fn guess_mime(kind: &str, file_name: &str) -> &'static str {
 
 /// 调用用户配置的 HTTP 接口并解析成回复内容。
 /// 占位符 {keyword} {text} {sender} {group} 会在地址和请求体模板里被替换。
-async fn call_api(http: &reqwest::Client, api: &ApiConfig, ctx: &RenderCtx<'_>) -> Result<Outgoing, String> {
+pub(crate) async fn call_api(http: &reqwest::Client, api: &ApiConfig, ctx: &RenderCtx<'_>) -> Result<Outgoing, String> {
     let url = render_template(api.url.trim(), ctx);
     if !is_http_url(&url) {
         return Err(format!("接口地址不合法：{url}"));
@@ -1373,44 +1593,55 @@ pub async fn fire_schedule(
     let mut ok = 0usize;
     let mut errors: Vec<String> = Vec::new();
     for thread in &threads {
-        let out = match &rule {
-            None => Outgoing::Forward {
-                alias: sched.alias.clone(),
-            },
-            Some(r) => {
-                let kw = r.keywords.first().cloned().unwrap_or_default();
-                let ctx = RenderCtx {
-                    keyword: &kw,
-                    text: &kw,
-                    sender: "wxbot",
-                    group: thread,
-                };
-                if r.action == "api" {
-                    match call_api(&daemon.http, &r.api, &ctx).await {
-                        Ok(o) => o,
-                        Err(e) => {
-                            let fb = r.api.fallback.trim().to_string();
-                            if fb.is_empty() {
+        let out = if sched.kind == "text" {
+            let txt = sched.text.trim();
+            if txt.is_empty() {
+                let gname = state.groups.lock().unwrap().name_of(thread);
+                errors.push(format!("群「{gname}」：定时文案为空"));
+                continue;
+            }
+            Outgoing::Text(txt.to_string())
+        } else {
+            match &rule {
+                None => Outgoing::Forward {
+                    alias: sched.alias.clone(),
+                },
+                Some(r) => {
+                    let kw = r.keywords.first().cloned().unwrap_or_default();
+                    let ctx = RenderCtx {
+                        keyword: &kw,
+                        text: &kw,
+                        sender: "wxbot",
+                        sender_name: "wxbot",
+                        group: thread,
+                    };
+                    if r.action == "api" {
+                        match call_api(&daemon.http, &r.api, &ctx).await {
+                            Ok(o) => o,
+                            Err(e) => {
+                                let fb = r.api.fallback.trim().to_string();
+                                if fb.is_empty() {
+                                    let gname = state.groups.lock().unwrap().name_of(thread);
+                                    errors.push(format!("群「{gname}」接口调用失败：{e}"));
+                                    continue;
+                                }
+                                Outgoing::Text(fb)
+                            }
+                        }
+                    } else {
+                        match plan_static(r, &ctx) {
+                            Some(o) => o,
+                            None => {
                                 let gname = state.groups.lock().unwrap().name_of(thread);
-                                errors.push(format!("群「{gname}」接口调用失败：{e}"));
+                                errors.push(format!("群「{gname}」：这条规则的回复内容为空"));
                                 continue;
                             }
-                            Outgoing::Text(fb)
-                        }
-                    }
-                } else {
-                    match plan_static(r, &ctx) {
-                        Some(o) => o,
-                        None => {
-                            let gname = state.groups.lock().unwrap().name_of(thread);
-                            errors.push(format!("群「{gname}」：这条规则的回复内容为空"));
-                            continue;
                         }
                     }
                 }
             }
         };
-        let mid = format!("sched-{}-{}", sched.id, thread);
+        let mid = format!("sched-{}-{}-{}", sched.id, sched.run_at, thread);
         match send_outgoing(daemon, account, thread, &mid, &out, &materials).await {
             Ok(()) => ok += 1,
             Err(e) => {
@@ -1595,8 +1826,10 @@ mod tests {
             api: Default::default(),
             builtin: false,
             title: String::new(),
+            cooldown_secs: 0,
+            reply_chance: 100,
         };
-        let ctx = RenderCtx { keyword: "资料", text: "资料", sender: "s", group: "g" };
+        let ctx = RenderCtx { keyword: "资料", text: "资料", sender: "s", sender_name: "张三", group: "g" };
         assert_eq!(
             plan_static(&rule, &ctx),
             Some(Outgoing::Forward { alias: "资料".to_string() })
@@ -1623,8 +1856,10 @@ mod tests {
             api: Default::default(),
             builtin: false,
             title: String::new(),
+            cooldown_secs: 0,
+            reply_chance: 100,
         };
-        let ctx = RenderCtx { keyword: "图", text: "图", sender: "s", group: "g" };
+        let ctx = RenderCtx { keyword: "图", text: "图", sender: "s", sender_name: "张三", group: "g" };
         assert_eq!(
             plan_static(&rule, &ctx),
             Some(Outgoing::Media {
@@ -1632,5 +1867,30 @@ mod tests {
                 sources: vec!["C:\\a.jpg".to_string(), "https://x.com/图.png".to_string()]
             })
         );
+    }
+
+    #[test]
+    fn parses_group_join_messages() {
+        assert_eq!(
+            parse_group_join_names("你邀请\"小明\"加入了群聊"),
+            Some("小明".to_string())
+        );
+        assert_eq!(
+            parse_group_join_names("\"老王\"邀请\"小红\"、\"小刚\"加入了群聊"),
+            Some("小红、小刚".to_string())
+        );
+        assert_eq!(
+            parse_group_join_names("\"张三\"通过扫描二维码加入了群聊"),
+            Some("张三".to_string())
+        );
+        assert_eq!(
+            parse_group_join_names("\"李四\"通过扫描\"老王\"分享的二维码加入了群聊"),
+            Some("李四".to_string())
+        );
+        assert_eq!(
+            parse_group_join_names("\"Alice\" joined the group chat"),
+            Some("Alice".to_string())
+        );
+        assert_eq!(parse_group_join_names("你撤回了一条消息"), None);
     }
 }
